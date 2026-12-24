@@ -1,0 +1,96 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isValidCampaignSave(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.heroName is string && data.heroName.size() >= 1 && data.heroName.size() <= 30 &&
+             data.currentZoneId is string && data.currentZoneId.size() >= 1 && data.currentZoneId.size() <= 40 &&
+             data.aetherShards is int && data.aetherShards >= 0 && data.aetherShards <= 1000000 &&
+             data.vitalRank is int && data.vitalRank >= 0 && data.vitalRank <= 10 &&
+             data.hasteRank is int && data.hasteRank >= 0 && data.hasteRank <= 10 &&
+             data.powerRank is int && data.powerRank >= 0 && data.powerRank <= 10 &&
+             isValidStringList(data.unlockedSigils, 4) &&
+             isValidStringList(data.defeatedBosses, 16) &&
+             isValidStringList(data.discoveredZones, 20) &&
+             isValidStringList(data.discoveredLore, 24) &&
+             data.campaignCompleted is bool &&
+             data.defeatsCount is int && data.defeatsCount >= 0 && data.defeatsCount <= 10000;
+    }
+
+    match /users/{userId}/campaigns/{campaignId} {
+      allow get: if isOwner(userId) && isValidId(campaignId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(campaignId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'heroName', 'currentZoneId', 'aetherShards',
+                         'vitalRank', 'hasteRank', 'powerRank', 'unlockedSigils',
+                         'defeatedBosses', 'discoveredZones', 'discoveredLore',
+                         'campaignCompleted', 'defeatsCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'heroName', 'currentZoneId', 'aetherShards',
+                         'vitalRank', 'hasteRank', 'powerRank', 'unlockedSigils',
+                         'defeatedBosses', 'discoveredZones', 'discoveredLore',
+                         'campaignCompleted', 'defeatsCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidCampaignSave(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(campaignId) &&
+                       isValidCampaignSave(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'currentZoneId', 'aetherShards', 'unlockedSigils', 'defeatedBosses',
+                           'discoveredZones', 'discoveredLore', 'campaignCompleted', 'defeatsCount',
+                           'updatedAt'
+                         ]) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'aetherShards', 'vitalRank', 'hasteRank', 'powerRank', 'updatedAt'
+                         ]) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'heroName', 'currentZoneId', 'aetherShards', 'vitalRank', 'hasteRank',
+                           'powerRank', 'unlockedSigils', 'defeatedBosses', 'discoveredZones',
+                           'discoveredLore', 'campaignCompleted', 'defeatsCount', 'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(campaignId);
+    }
+  }
+}

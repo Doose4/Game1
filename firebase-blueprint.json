@@ -1,0 +1,98 @@
+{
+  "entities": {
+    "CampaignSave": {
+      "title": "CampaignSave",
+      "description": "Persisted campaign progress, elemental sigils, shrine upgrades, and discovered lore for a player.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase user UID owning this campaign save."
+        },
+        "heroName": {
+          "type": "string",
+          "description": "Display name of the adventurer."
+        },
+        "currentZoneId": {
+          "type": "string",
+          "description": "Identifier of the current cardinal zone (e.g., TOWN_HAVEN, NORTH_PLAINS, NORTH_CASTLE, EAST_BEACH, WEST_MOUNTAIN, WEST_SUMMIT, SOUTH_DESERT, SOUTH_LAIR)."
+        },
+        "aetherShards": {
+          "type": "integer",
+          "description": "Accumulated currency used at the Spellwright Altar for permanent upgrades."
+        },
+        "vitalRank": {
+          "type": "integer",
+          "description": "Rank (0..10) of maximum vitality upgrade."
+        },
+        "hasteRank": {
+          "type": "integer",
+          "description": "Rank (0..10) of cooldown haste upgrade."
+        },
+        "powerRank": {
+          "type": "integer",
+          "description": "Rank (0..10) of elemental potency upgrade."
+        },
+        "unlockedSigils": {
+          "type": "array",
+          "description": "List of earned elemental sigil keys (AIR, WATER, FIRE, EARTH)."
+        },
+        "defeatedBosses": {
+          "type": "array",
+          "description": "List of defeated guardian/boss IDs."
+        },
+        "discoveredZones": {
+          "type": "array",
+          "description": "List of visited ZoneId strings."
+        },
+        "discoveredLore": {
+          "type": "array",
+          "description": "List of discovered lore inscription IDs."
+        },
+        "campaignCompleted": {
+          "type": "boolean",
+          "description": "Whether the Hollow Sovereign in the Obsidian Lair has been defeated."
+        },
+        "defeatsCount": {
+          "type": "integer",
+          "description": "Number of times the hero fell and returned to Havenreach Hearth."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of initial campaign creation (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last campaign save (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "heroName",
+        "currentZoneId",
+        "aetherShards",
+        "vitalRank",
+        "hasteRank",
+        "powerRank",
+        "unlockedSigils",
+        "defeatedBosses",
+        "discoveredZones",
+        "discoveredLore",
+        "campaignCompleted",
+        "defeatsCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/campaigns/{campaignId}": {
+      "schema": {
+        "$ref": "#/entities/CampaignSave"
+      },
+      "description": "User-scoped campaign save documents for Veiled Compass."
+    }
+  }
+}

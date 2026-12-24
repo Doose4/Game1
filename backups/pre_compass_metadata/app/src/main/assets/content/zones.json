@@ -1,0 +1,1947 @@
+{
+  "schemaVersion": 1,
+  "zones": [
+    {
+      "id": "TOWN_HAVEN",
+      "title": "Havenreach Square",
+      "subtitle": "Sanctuary at the Crossroads",
+      "virtueTheme": "Balance & Refuge",
+      "difficultyLabel": "Safe Haven",
+      "worldWidth": 860.0,
+      "worldHeight": 860.0,
+      "groundBaseColor": "#FF151926",
+      "groundAccentColor": "#FF242D42",
+      "particleColor": "#FFE5B85B",
+      "defaultSpawn": {
+        "x": 430.0,
+        "y": 515.0
+      },
+      "isSafeZone": true,
+      "isLairCorruptionActive": false,
+      "walkableRects": [
+        {
+          "x": 290.0,
+          "y": 60.0,
+          "width": 280.0,
+          "height": 740.0
+        },
+        {
+          "x": 60.0,
+          "y": 290.0,
+          "width": 740.0,
+          "height": 280.0
+        },
+        {
+          "x": 180.0,
+          "y": 180.0,
+          "width": 500.0,
+          "height": 500.0
+        }
+      ],
+      "obstacles": [
+        {
+          "x": 215.0,
+          "y": 215.0,
+          "width": 84.0,
+          "height": 68.0,
+          "kind": "TOWN_HOUSE"
+        },
+        {
+          "x": 560.0,
+          "y": 215.0,
+          "width": 84.0,
+          "height": 68.0,
+          "kind": "TOWN_HOUSE"
+        },
+        {
+          "x": 215.0,
+          "y": 575.0,
+          "width": 84.0,
+          "height": 68.0,
+          "kind": "TOWN_HOUSE"
+        },
+        {
+          "x": 560.0,
+          "y": 575.0,
+          "width": 84.0,
+          "height": 68.0,
+          "kind": "TOWN_HOUSE"
+        }
+      ],
+      "exits": [
+        {
+          "label": "N: Zephyr Outskirts",
+          "direction": "NORTH",
+          "position": {
+            "x": 430.0,
+            "y": 95.0
+          },
+          "radius": 44.0,
+          "targetZone": "NORTH_1",
+          "spawnPos": {
+            "x": 430.0,
+            "y": 840.0
+          },
+          "accentColor": "#FFFACC15"
+        },
+        {
+          "label": "E: Tideglass Shallows",
+          "direction": "EAST",
+          "position": {
+            "x": 765.0,
+            "y": 430.0
+          },
+          "radius": 44.0,
+          "targetZone": "EAST_1",
+          "spawnPos": {
+            "x": 125.0,
+            "y": 620.0
+          },
+          "accentColor": "#FF2596FF"
+        },
+        {
+          "label": "W: Embercrag Foothills",
+          "direction": "WEST",
+          "position": {
+            "x": 95.0,
+            "y": 430.0
+          },
+          "radius": 44.0,
+          "targetZone": "WEST_1",
+          "spawnPos": {
+            "x": 800.0,
+            "y": 410.0
+          },
+          "accentColor": "#FFFF3B30"
+        },
+        {
+          "label": "S: Ironwaste Border",
+          "direction": "SOUTH",
+          "position": {
+            "x": 430.0,
+            "y": 765.0
+          },
+          "radius": 44.0,
+          "targetZone": "SOUTH_1",
+          "spawnPos": {
+            "x": 430.0,
+            "y": 130.0
+          },
+          "accentColor": "#FF22C55E"
+        }
+      ],
+      "interactables": [
+        {
+          "id": "npc_elder",
+          "label": "Elder Maren",
+          "type": "ELDER_DIALOGUE",
+          "position": {
+            "x": 430.0,
+            "y": 285.0
+          },
+          "radius": 46.0,
+          "accentColor": "#FFE5B85B"
+        },
+        {
+          "id": "altar_spellwright",
+          "label": "Spellwright Altar",
+          "type": "SPELLWRIGHT_ALTAR",
+          "position": {
+            "x": 280.0,
+            "y": 430.0
+          },
+          "radius": 46.0,
+          "accentColor": "#FF9CA3AF"
+        },
+        {
+          "id": "hearth_fountain",
+          "label": "Hearth Fountain",
+          "type": "HEARTH_FOUNTAIN",
+          "position": {
+            "x": 580.0,
+            "y": 430.0
+          },
+          "radius": 46.0,
+          "accentColor": "#FF10B981"
+        },
+        {
+          "id": "portal_obsidian",
+          "label": "Mirror Portal",
+          "type": "MIRROR_PORTAL",
+          "position": {
+            "x": 430.0,
+            "y": 430.0
+          },
+          "radius": 46.0,
+          "accentColor": "#FFE5B85B"
+        }
+      ],
+      "enemySpawns": []
+    },
+    {
+      "id": "NORTH_1",
+      "title": "Zephyr Outskirts",
+      "subtitle": "Northern Wind Steppe · I",
+      "virtueTheme": "Air & Tranquility",
+      "difficultyLabel": "Low · Stage 1",
+      "worldWidth": 860.0,
+      "worldHeight": 960.0,
+      "groundBaseColor": "#FF101D24",
+      "groundAccentColor": "#FF1A313C",
+      "particleColor": "#FFFACC15",
+      "defaultSpawn": {
+        "x": 430.0,
+        "y": 840.0
+      },
+      "isSafeZone": false,
+      "isLairCorruptionActive": false,
+      "walkableRects": [
+        {
+          "x": 240.0,
+          "y": 620.0,
+          "width": 380.0,
+          "height": 290.0
+        },
+        {
+          "x": 330.0,
+          "y": 390.0,
+          "width": 200.0,
+          "height": 270.0
+        },
+        {
+          "x": 130.0,
+          "y": 70.0,
+          "width": 600.0,
+          "height": 360.0
+        }
+      ],
+      "obstacles": [
+        {
+          "x": 230.0,
+          "y": 180.0,
+          "width": 68.0,
+          "height": 68.0,
+          "kind": "SHARP_TREE"
+        },
+        {
+          "x": 560.0,
+          "y": 180.0,
+          "width": 68.0,
+          "height": 68.0,
+          "kind": "SHARP_TREE"
+        }
+      ],
+      "exits": [
+        {
+          "label": "S: Havenreach",
+          "direction": "SOUTH",
+          "position": {
+            "x": 430.0,
+            "y": 875.0
+          },
+          "radius": 44.0,
+          "targetZone": "TOWN_HAVEN",
+          "spawnPos": {
+            "x": 430.0,
+            "y": 130.0
+          },
+          "accentColor": "#FFE5B85B"
+        },
+        {
+          "label": "N: Windmill Ridge",
+          "direction": "NORTH",
+          "position": {
+            "x": 430.0,
+            "y": 110.0
+          },
+          "radius": 44.0,
+          "targetZone": "NORTH_2",
+          "spawnPos": {
+            "x": 450.0,
+            "y": 770.0
+          },
+          "accentColor": "#FFFACC15"
+        }
+      ],
+      "interactables": [
+        {
+          "id": "lore_north_1",
+          "label": "Wind Chime Stele",
+          "type": "LORE_TABLET",
+          "position": {
+            "x": 210.0,
+            "y": 310.0
+          },
+          "radius": 46.0,
+          "accentColor": "#FFFACC15"
+        }
+      ],
+      "enemySpawns": [
+        {
+          "archetype": "BREEZE_WISP",
+          "position": {
+            "x": 430.0,
+            "y": 520.0
+          }
+        },
+        {
+          "archetype": "GALE_SPRITE",
+          "position": {
+            "x": 430.0,
+            "y": 230.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "NORTH_2",
+      "title": "Windmill Ridge",
+      "subtitle": "Northern Wind Steppe · II",
+      "virtueTheme": "Air & Tranquility",
+      "difficultyLabel": "Mini-Boss Trial",
+      "worldWidth": 900.0,
+      "worldHeight": 860.0,
+      "groundBaseColor": "#FF12212A",
+      "groundAccentColor": "#FF1E3846",
+      "particleColor": "#FFFACC15",
+      "defaultSpawn": {
+        "x": 450.0,
+        "y": 770.0
+      },
+      "isSafeZone": false,
+      "isLairCorruptionActive": false,
+      "walkableRects": [
+        {
+          "x": 330.0,
+          "y": 390.0,
+          "width": 240.0,
+          "height": 430.0
+        },
+        {
+          "x": 100.0,
+          "y": 80.0,
+          "width": 700.0,
+          "height": 350.0
+        }
+      ],
+      "obstacles": [
+        {
+          "x": 210.0,
+          "y": 190.0,
+          "width": 64.0,
+          "height": 64.0,
+          "kind": "STONE_PILLAR"
+        },
+        {
+          "x": 626.0,
+          "y": 190.0,
+          "width": 64.0,
+          "height": 64.0,
+          "kind": "STONE_PILLAR"
+        }
+      ],
+      "exits": [
+        {
+          "label": "S: Outskirts",
+          "direction": "SOUTH",
+          "position": {
+            "x": 450.0,
+            "y": 785.0
+          },
+          "radius": 44.0,
+          "targetZone": "NORTH_1",
+          "spawnPos": {
+            "x": 430.0,
+            "y": 165.0
+          },
+          "accentColor": "#FFFACC15"
+        },
+        {
+          "label": "N: Cloudbridge",
+          "direction": "NORTH",
+          "position": {
+            "x": 450.0,
+            "y": 115.0
+          },
+          "radius": 44.0,
+          "targetZone": "NORTH_3",
+          "spawnPos": {
+            "x": 430.0,
+            "y": 850.0
+          },
+          "accentColor": "#FFFACC15"
+        }
+      ],
+      "interactables": [],
+      "enemySpawns": [
+        {
+          "archetype": "BREEZE_WISP",
+          "position": {
+            "x": 240.0,
+            "y": 300.0
+          }
+        },
+        {
+          "archetype": "MINIBOSS_GALE_HERALD",
+          "position": {
+            "x": 450.0,
+            "y": 240.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "NORTH_3",
+      "title": "Cloudbridge Steps",
+      "subtitle": "Skyward Approach · III",
+      "virtueTheme": "Air & Tranquility",
+      "difficultyLabel": "Low-Mid · Stage 3",
+      "worldWidth": 860.0,
+      "worldHeight": 960.0,
+      "groundBaseColor": "#FF13202E",
+      "groundAccentColor": "#FF21364D",
+      "particleColor": "#FFFACC15",
+      "defaultSpawn": {
+        "x": 430.0,
+        "y": 850.0
+      },
+      "isSafeZone": false,
+      "isLairCorruptionActive": false,
+      "walkableRects": [
+        {
+          "x": 150.0,
+          "y": 600.0,
+          "width": 560.0,
+          "height": 310.0
+        },
+        {
+          "x": 350.0,
+          "y": 310.0,
+          "width": 160.0,
+          "height": 330.0
+        },
+        {
+          "x": 150.0,
+          "y": 70.0,
+          "width": 560.0,
+          "height": 290.0
+        }
+      ],
+      "obstacles": [
+        {
+          "x": 240.0,
+          "y": 700.0,
+          "width": 58.0,
+          "height": 58.0,
+          "kind": "SHARP_TREE"
+        },
+        {
+          "x": 560.0,
+          "y": 140.0,
+          "width": 58.0,
+          "height": 58.0,
+          "kind": "STONE_PILLAR"
+        }
+      ],
+      "exits": [
+        {
+          "label": "S: Windmill Ridge",
+          "direction": "SOUTH",
+          "position": {
+            "x": 430.0,
+            "y": 875.0
+          },
+          "radius": 44.0,
+          "targetZone": "NORTH_2",
+          "spawnPos": {
+            "x": 450.0,
+            "y": 175.0
+          },
+          "accentColor": "#FFFACC15"
+        },
+        {
+          "label": "N: Skyward Castle",
+          "direction": "NORTH",
+          "position": {
+            "x": 430.0,
+            "y": 105.0
+          },
+          "radius": 44.0,
+          "targetZone": "NORTH_4",
+          "spawnPos": {
+            "x": 460.0,
+            "y": 790.0
+          },
+          "accentColor": "#FFFACC15"
+        }
+      ],
+      "interactables": [
+        {
+          "id": "hearth_north_3",
+          "label": "Sky Shrine",
+          "type": "HEARTH_FOUNTAIN",
+          "position": {
+            "x": 620.0,
+            "y": 755.0
+          },
+          "radius": 46.0,
+          "accentColor": "#FFFACC15"
+        }
+      ],
+      "enemySpawns": [
+        {
+          "archetype": "GALE_SPRITE",
+          "position": {
+            "x": 430.0,
+            "y": 470.0
+          }
+        },
+        {
+          "archetype": "CASTLE_SENTINEL",
+          "position": {
+            "x": 430.0,
+            "y": 210.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "NORTH_4",
+      "title": "Skyward Castle",
+      "subtitle": "Bastion of Still Air · IV",
+      "virtueTheme": "Air & Tranquility",
+      "difficultyLabel": "Cardinal Trial",
+      "worldWidth": 920.0,
+      "worldHeight": 880.0,
+      "groundBaseColor": "#FF131B29",
+      "groundAccentColor": "#FF213148",
+      "particleColor": "#FFFACC15",
+      "defaultSpawn": {
+        "x": 460.0,
+        "y": 790.0
+      },
+      "isSafeZone": false,
+      "isLairCorruptionActive": false,
+      "walkableRects": [
+        {
+          "x": 330.0,
+          "y": 590.0,
+          "width": 260.0,
+          "height": 240.0
+        },
+        {
+          "x": 110.0,
+          "y": 90.0,
+          "width": 700.0,
+          "height": 540.0
+        }
+      ],
+      "obstacles": [
+        {
+          "x": 220.0,
+          "y": 200.0,
+          "width": 64.0,
+          "height": 180.0,
+          "kind": "CASTLE_WALL"
+        },
+        {
+          "x": 636.0,
+          "y": 200.0,
+          "width": 64.0,
+          "height": 180.0,
+          "kind": "CASTLE_WALL"
+        }
+      ],
+      "exits": [
+        {
+          "label": "S: Cloudbridge",
+          "direction": "SOUTH",
+          "position": {
+            "x": 460.0,
+            "y": 800.0
+          },
+          "radius": 44.0,
+          "targetZone": "NORTH_3",
+          "spawnPos": {
+            "x": 430.0,
+            "y": 165.0
+          },
+          "accentColor": "#FFFACC15"
+        }
+      ],
+      "interactables": [
+        {
+          "id": "lore_castle_4",
+          "label": "Castle Plinth",
+          "type": "LORE_TABLET",
+          "position": {
+            "x": 370.0,
+            "y": 690.0
+          },
+          "radius": 46.0,
+          "accentColor": "#FFFACC15"
+        }
+      ],
+      "enemySpawns": [
+        {
+          "archetype": "CASTLE_SENTINEL",
+          "position": {
+            "x": 460.0,
+            "y": 460.0
+          }
+        },
+        {
+          "archetype": "BOSS_CASTLE_STEWARD",
+          "position": {
+            "x": 460.0,
+            "y": 220.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "EAST_1",
+      "title": "Tideglass Shallows",
+      "subtitle": "Eastern Reef · I",
+      "virtueTheme": "Water & Fluidity",
+      "difficultyLabel": "Med-Low · Stage 1",
+      "worldWidth": 920.0,
+      "worldHeight": 840.0,
+      "groundBaseColor": "#FF0E1D2B",
+      "groundAccentColor": "#FF14384F",
+      "particleColor": "#FF2596FF",
+      "defaultSpawn": {
+        "x": 125.0,
+        "y": 620.0
+      },
+      "isSafeZone": false,
+      "isLairCorruptionActive": false,
+      "walkableRects": [
+        {
+          "x": 60.0,
+          "y": 470.0,
+          "width": 440.0,
+          "height": 280.0
+        },
+        {
+          "x": 280.0,
+          "y": 120.0,
+          "width": 260.0,
+          "height": 630.0
+        },
+        {
+          "x": 280.0,
+          "y": 120.0,
+          "width": 580.0,
+          "height": 270.0
+        }
+      ],
+      "obstacles": [
+        {
+          "x": 370.0,
+          "y": 390.0,
+          "width": 70.0,
+          "height": 70.0,
+          "kind": "CORAL_REEF"
+        }
+      ],
+      "exits": [
+        {
+          "label": "W: Havenreach",
+          "direction": "WEST",
+          "position": {
+            "x": 95.0,
+            "y": 620.0
+          },
+          "radius": 44.0,
+          "targetZone": "TOWN_HAVEN",
+          "spawnPos": {
+            "x": 720.0,
+            "y": 430.0
+          },
+          "accentColor": "#FFE5B85B"
+        },
+        {
+          "label": "E: Sunken Pier",
+          "direction": "EAST",
+          "position": {
+            "x": 815.0,
+            "y": 255.0
+          },
+          "radius": 44.0,
+          "targetZone": "EAST_2",
+          "spawnPos": {
+            "x": 120.0,
+            "y": 420.0
+          },
+          "accentColor": "#FF2596FF"
+        }
+      ],
+      "interactables": [
+        {
+          "id": "lore_east_1",
+          "label": "Tideglass Shell",
+          "type": "LORE_TABLET",
+          "position": {
+            "x": 420.0,
+            "y": 610.0
+          },
+          "radius": 46.0,
+          "accentColor": "#FF2596FF"
+        }
+      ],
+      "enemySpawns": [
+        {
+          "archetype": "TIDE_SNAPPER",
+          "position": {
+            "x": 410.0,
+            "y": 260.0
+          }
+        },
+        {
+          "archetype": "DRIFT_PHANTASM",
+          "position": {
+            "x": 650.0,
+            "y": 255.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "EAST_2",
+      "title": "Sunken Pier",
+      "subtitle": "Eastern Reef · II",
+      "virtueTheme": "Water & Fluidity",
+      "difficultyLabel": "Mini-Boss Trial",
+      "worldWidth": 900.0,
+      "worldHeight": 800.0,
+      "groundBaseColor": "#FF0C2133",
+      "groundAccentColor": "#FF17405D",
+      "particleColor": "#FF2596FF",
+      "defaultSpawn": {
+        "x": 120.0,
+        "y": 420.0
+      },
+      "isSafeZone": false,
+      "isLairCorruptionActive": false,
+      "walkableRects": [
+        {
+          "x": 60.0,
+          "y": 320.0,
+          "width": 300.0,
+          "height": 200.0
+        },
+        {
+          "x": 320.0,
+          "y": 130.0,
+          "width": 520.0,
+          "height": 540.0
+        }
+      ],
+      "obstacles": [
+        {
+          "x": 470.0,
+          "y": 210.0,
+          "width": 66.0,
+          "height": 66.0,
+          "kind": "CORAL_REEF"
+        },
+        {
+          "x": 470.0,
+          "y": 520.0,
+          "width": 66.0,
+          "height": 66.0,
+          "kind": "CORAL_REEF"
+        }
+      ],
+      "exits": [
+        {
+          "label": "W: Shallows",
+          "direction": "WEST",
+          "position": {
+            "x": 95.0,
+            "y": 420.0
+          },
+          "radius": 44.0,
+          "targetZone": "EAST_1",
+          "spawnPos": {
+            "x": 755.0,
+            "y": 255.0
+          },
+          "accentColor": "#FF2596FF"
+        },
+        {
+          "label": "E: Riptide Way",
+          "direction": "EAST",
+          "position": {
+            "x": 805.0,
+            "y": 400.0
+          },
+          "radius": 44.0,
+          "targetZone": "EAST_3",
+          "spawnPos": {
+            "x": 125.0,
+            "y": 620.0
+          },
+          "accentColor": "#FF2596FF"
+        }
+      ],
+      "interactables": [],
+      "enemySpawns": [
+        {
+          "archetype": "TIDE_SNAPPER",
+          "position": {
+            "x": 440.0,
+            "y": 400.0
+          }
+        },
+        {
+          "archetype": "MINIBOSS_REEF_STALKER",
+          "position": {
+            "x": 650.0,
+            "y": 400.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "EAST_3",
+      "title": "Riptide Causeway",
+      "subtitle": "Eastern Reef · III",
+      "virtueTheme": "Water & Fluidity",
+      "difficultyLabel": "Medium · Stage 3",
+      "worldWidth": 1040.0,
+      "worldHeight": 820.0,
+      "groundBaseColor": "#FF0C1A29",
+      "groundAccentColor": "#FF16354E",
+      "particleColor": "#FF2596FF",
+      "defaultSpawn": {
+        "x": 125.0,
+        "y": 620.0
+      },
+      "isSafeZone": false,
+      "isLairCorruptionActive": false,
+      "walkableRects": [
+        {
+          "x": 60.0,
+          "y": 460.0,
+          "width": 300.0,
+          "height": 280.0
+        },
+        {
+          "x": 320.0,
+          "y": 520.0,
+          "width": 180.0,
+          "height": 150.0
+        },
+        {
+          "x": 460.0,
+          "y": 250.0,
+          "width": 260.0,
+          "height": 420.0
+        },
+        {
+          "x": 680.0,
+          "y": 280.0,
+          "width": 150.0,
+          "height": 150.0
+        },
+        {
+          "x": 790.0,
+          "y": 140.0,
+          "width": 210.0,
+          "height": 360.0
+        }
+      ],
+      "obstacles": [
+        {
+          "x": 555.0,
+          "y": 420.0,
+          "width": 60.0,
+          "height": 60.0,
+          "kind": "CORAL_REEF"
+        }
+      ],
+      "exits": [
+        {
+          "label": "W: Sunken Pier",
+          "direction": "WEST",
+          "position": {
+            "x": 100.0,
+            "y": 620.0
+          },
+          "radius": 44.0,
+          "targetZone": "EAST_2",
+          "spawnPos": {
+            "x": 745.0,
+            "y": 400.0
+          },
+          "accentColor": "#FF2596FF"
+        },
+        {
+          "label": "E: Abyssal Grotto",
+          "direction": "EAST",
+          "position": {
+            "x": 955.0,
+            "y": 320.0
+          },
+          "radius": 44.0,
+          "targetZone": "EAST_4",
+          "spawnPos": {
+            "x": 140.0,
+            "y": 420.0
+          },
+          "accentColor": "#FF2596FF"
+        }
+      ],
+      "interactables": [],
+      "enemySpawns": [
+        {
+          "archetype": "DRIFT_PHANTASM",
+          "position": {
+            "x": 590.0,
+            "y": 330.0
+          }
+        },
+        {
+          "archetype": "TIDE_SNAPPER",
+          "position": {
+            "x": 880.0,
+            "y": 320.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "EAST_4",
+      "title": "Abyssal Grotto",
+      "subtitle": "Sanctum of Shifting Tide · IV",
+      "virtueTheme": "Water & Fluidity",
+      "difficultyLabel": "Cardinal Trial",
+      "worldWidth": 900.0,
+      "worldHeight": 840.0,
+      "groundBaseColor": "#FF0A1626",
+      "groundAccentColor": "#FF143150",
+      "particleColor": "#FF2596FF",
+      "defaultSpawn": {
+        "x": 140.0,
+        "y": 420.0
+      },
+      "isSafeZone": false,
+      "isLairCorruptionActive": false,
+      "walkableRects": [
+        {
+          "x": 70.0,
+          "y": 290.0,
+          "width": 240.0,
+          "height": 260.0
+        },
+        {
+          "x": 260.0,
+          "y": 100.0,
+          "width": 560.0,
+          "height": 640.0
+        }
+      ],
+      "obstacles": [
+        {
+          "x": 430.0,
+          "y": 210.0,
+          "width": 70.0,
+          "height": 70.0,
+          "kind": "CORAL_REEF"
+        },
+        {
+          "x": 430.0,
+          "y": 560.0,
+          "width": 70.0,
+          "height": 70.0,
+          "kind": "CORAL_REEF"
+        }
+      ],
+      "exits": [
+        {
+          "label": "W: Causeway",
+          "direction": "WEST",
+          "position": {
+            "x": 105.0,
+            "y": 420.0
+          },
+          "radius": 44.0,
+          "targetZone": "EAST_3",
+          "spawnPos": {
+            "x": 890.0,
+            "y": 320.0
+          },
+          "accentColor": "#FF2596FF"
+        }
+      ],
+      "interactables": [
+        {
+          "id": "lore_east_4",
+          "label": "Siren Altar",
+          "type": "LORE_TABLET",
+          "position": {
+            "x": 210.0,
+            "y": 340.0
+          },
+          "radius": 46.0,
+          "accentColor": "#FF2596FF"
+        }
+      ],
+      "enemySpawns": [
+        {
+          "archetype": "DRIFT_PHANTASM",
+          "position": {
+            "x": 460.0,
+            "y": 420.0
+          }
+        },
+        {
+          "archetype": "BOSS_TIDAL_SIREN",
+          "position": {
+            "x": 690.0,
+            "y": 420.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "WEST_1",
+      "title": "Embercrag Foothills",
+      "subtitle": "Western Ridge · I",
+      "virtueTheme": "Fire & Passion",
+      "difficultyLabel": "Medium · Stage 1",
+      "worldWidth": 920.0,
+      "worldHeight": 820.0,
+      "groundBaseColor": "#FF1F1215",
+      "groundAccentColor": "#FF391C1B",
+      "particleColor": "#FFFF3B30",
+      "defaultSpawn": {
+        "x": 800.0,
+        "y": 410.0
+      },
+      "isSafeZone": false,
+      "isLairCorruptionActive": false,
+      "walkableRects": [
+        {
+          "x": 470.0,
+          "y": 290.0,
+          "width": 390.0,
+          "height": 240.0
+        },
+        {
+          "x": 100.0,
+          "y": 110.0,
+          "width": 420.0,
+          "height": 600.0
+        }
+      ],
+      "obstacles": [
+        {
+          "x": 250.0,
+          "y": 355.0,
+          "width": 80.0,
+          "height": 95.0,
+          "kind": "OBSIDIAN_SPIRE"
+        }
+      ],
+      "exits": [
+        {
+          "label": "E: Havenreach",
+          "direction": "EAST",
+          "position": {
+            "x": 825.0,
+            "y": 410.0
+          },
+          "radius": 44.0,
+          "targetZone": "TOWN_HAVEN",
+          "spawnPos": {
+            "x": 130.0,
+            "y": 430.0
+          },
+          "accentColor": "#FFE5B85B"
+        },
+        {
+          "label": "W: Switchback",
+          "direction": "WEST",
+          "position": {
+            "x": 135.0,
+            "y": 210.0
+          },
+          "radius": 44.0,
+          "targetZone": "WEST_2",
+          "spawnPos": {
+            "x": 800.0,
+            "y": 640.0
+          },
+          "accentColor": "#FFFF3B30"
+        }
+      ],
+      "interactables": [
+        {
+          "id": "lore_west_1",
+          "label": "Scorched Cairn",
+          "type": "LORE_TABLET",
+          "position": {
+            "x": 310.0,
+            "y": 590.0
+          },
+          "radius": 46.0,
+          "accentColor": "#FFFF3B30"
+        }
+      ],
+      "enemySpawns": [
+        {
+          "archetype": "CINDER_IMP",
+          "position": {
+            "x": 460.0,
+            "y": 410.0
+          }
+        },
+        {
+          "archetype": "MAGMA_HOUND",
+          "position": {
+            "x": 210.0,
+            "y": 230.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "WEST_2",
+      "title": "Cinder Switchback",
+      "subtitle": "Western Ridge · II",
+      "virtueTheme": "Fire & Passion",
+      "difficultyLabel": "Mini-Boss Trial",
+      "worldWidth": 920.0,
+      "worldHeight": 840.0,
+      "groundBaseColor": "#FF221114",
+      "groundAccentColor": "#FF431C1A",
+      "particleColor": "#FFFF3B30",
+      "defaultSpawn": {
+        "x": 800.0,
+        "y": 640.0
+      },
+      "isSafeZone": false,
+      "isLairCorruptionActive": false,
+      "walkableRects": [
+        {
+          "x": 460.0,
+          "y": 500.0,
+          "width": 400.0,
+          "height": 250.0
+        },
+        {
+          "x": 340.0,
+          "y": 130.0,
+          "width": 230.0,
+          "height": 620.0
+        },
+        {
+          "x": 80.0,
+          "y": 110.0,
+          "width": 490.0,
+          "height": 280.0
+        }
+      ],
+      "obstacles": [
+        {
+          "x": 250.0,
+          "y": 210.0,
+          "width": 60.0,
+          "height": 60.0,
+          "kind": "OBSIDIAN_SPIRE"
+        }
+      ],
+      "exits": [
+        {
+          "label": "E: Foothills",
+          "direction": "EAST",
+          "position": {
+            "x": 825.0,
+            "y": 640.0
+          },
+          "radius": 44.0,
+          "targetZone": "WEST_1",
+          "spawnPos": {
+            "x": 195.0,
+            "y": 210.0
+          },
+          "accentColor": "#FFFF3B30"
+        },
+        {
+          "label": "W: Ashen Caldera",
+          "direction": "WEST",
+          "position": {
+            "x": 120.0,
+            "y": 240.0
+          },
+          "radius": 44.0,
+          "targetZone": "WEST_3",
+          "spawnPos": {
+            "x": 760.0,
+            "y": 430.0
+          },
+          "accentColor": "#FFFF3B30"
+        }
+      ],
+      "interactables": [],
+      "enemySpawns": [
+        {
+          "archetype": "CINDER_IMP",
+          "position": {
+            "x": 455.0,
+            "y": 450.0
+          }
+        },
+        {
+          "archetype": "MINIBOSS_PYRE_SENTINEL",
+          "position": {
+            "x": 260.0,
+            "y": 300.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "WEST_3",
+      "title": "Ashen Caldera",
+      "subtitle": "Western Ridge · III",
+      "virtueTheme": "Fire & Passion",
+      "difficultyLabel": "Med-High · Stage 3",
+      "worldWidth": 880.0,
+      "worldHeight": 860.0,
+      "groundBaseColor": "#FF241213",
+      "groundAccentColor": "#FF491E19",
+      "particleColor": "#FFFF3B30",
+      "defaultSpawn": {
+        "x": 760.0,
+        "y": 430.0
+      },
+      "isSafeZone": false,
+      "isLairCorruptionActive": false,
+      "walkableRects": [
+        {
+          "x": 90.0,
+          "y": 100.0,
+          "width": 700.0,
+          "height": 200.0
+        },
+        {
+          "x": 90.0,
+          "y": 560.0,
+          "width": 700.0,
+          "height": 200.0
+        },
+        {
+          "x": 90.0,
+          "y": 100.0,
+          "width": 200.0,
+          "height": 660.0
+        },
+        {
+          "x": 590.0,
+          "y": 100.0,
+          "width": 200.0,
+          "height": 660.0
+        }
+      ],
+      "obstacles": [
+        {
+          "x": 150.0,
+          "y": 260.0,
+          "width": 60.0,
+          "height": 60.0,
+          "kind": "STONE_PILLAR"
+        },
+        {
+          "x": 650.0,
+          "y": 560.0,
+          "width": 60.0,
+          "height": 60.0,
+          "kind": "STONE_PILLAR"
+        }
+      ],
+      "exits": [
+        {
+          "label": "E: Switchback",
+          "direction": "EAST",
+          "position": {
+            "x": 755.0,
+            "y": 430.0
+          },
+          "radius": 44.0,
+          "targetZone": "WEST_2",
+          "spawnPos": {
+            "x": 180.0,
+            "y": 240.0
+          },
+          "accentColor": "#FFFF3B30"
+        },
+        {
+          "label": "W: Hermit Summit",
+          "direction": "WEST",
+          "position": {
+            "x": 125.0,
+            "y": 430.0
+          },
+          "radius": 44.0,
+          "targetZone": "WEST_4",
+          "spawnPos": {
+            "x": 780.0,
+            "y": 430.0
+          },
+          "accentColor": "#FFFF3B30"
+        }
+      ],
+      "interactables": [],
+      "enemySpawns": [
+        {
+          "archetype": "MAGMA_HOUND",
+          "position": {
+            "x": 440.0,
+            "y": 195.0
+          }
+        },
+        {
+          "archetype": "CINDER_IMP",
+          "position": {
+            "x": 190.0,
+            "y": 320.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "WEST_4",
+      "title": "Hermit's Summit",
+      "subtitle": "The Caldera Forge · IV",
+      "virtueTheme": "Fire & Passion",
+      "difficultyLabel": "Cardinal Trial",
+      "worldWidth": 900.0,
+      "worldHeight": 840.0,
+      "groundBaseColor": "#FF231113",
+      "groundAccentColor": "#FF471C19",
+      "particleColor": "#FFFF3B30",
+      "defaultSpawn": {
+        "x": 780.0,
+        "y": 430.0
+      },
+      "isSafeZone": false,
+      "isLairCorruptionActive": false,
+      "walkableRects": [
+        {
+          "x": 610.0,
+          "y": 300.0,
+          "width": 230.0,
+          "height": 260.0
+        },
+        {
+          "x": 90.0,
+          "y": 110.0,
+          "width": 560.0,
+          "height": 620.0
+        }
+      ],
+      "obstacles": [
+        {
+          "x": 310.0,
+          "y": 210.0,
+          "width": 64.0,
+          "height": 64.0,
+          "kind": "OBSIDIAN_SPIRE"
+        },
+        {
+          "x": 310.0,
+          "y": 565.0,
+          "width": 64.0,
+          "height": 64.0,
+          "kind": "OBSIDIAN_SPIRE"
+        }
+      ],
+      "exits": [
+        {
+          "label": "E: Ashen Caldera",
+          "direction": "EAST",
+          "position": {
+            "x": 805.0,
+            "y": 430.0
+          },
+          "radius": 44.0,
+          "targetZone": "WEST_3",
+          "spawnPos": {
+            "x": 190.0,
+            "y": 430.0
+          },
+          "accentColor": "#FFFF3B30"
+        }
+      ],
+      "interactables": [
+        {
+          "id": "npc_hermit",
+          "label": "Pyre Hermit",
+          "type": "PYRE_HERMIT",
+          "position": {
+            "x": 180.0,
+            "y": 200.0
+          },
+          "radius": 46.0,
+          "accentColor": "#FFFF3B30"
+        }
+      ],
+      "enemySpawns": [
+        {
+          "archetype": "MAGMA_HOUND",
+          "position": {
+            "x": 460.0,
+            "y": 430.0
+          }
+        },
+        {
+          "archetype": "BOSS_PYRE_HERMIT",
+          "position": {
+            "x": 230.0,
+            "y": 430.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "SOUTH_1",
+      "title": "Ironwaste Border",
+      "subtitle": "Southern Sands · I",
+      "virtueTheme": "Earth & Stubbornness",
+      "difficultyLabel": "Med-High · Stage 1",
+      "worldWidth": 860.0,
+      "worldHeight": 940.0,
+      "groundBaseColor": "#FF1E1912",
+      "groundAccentColor": "#FF332919",
+      "particleColor": "#FF22C55E",
+      "defaultSpawn": {
+        "x": 430.0,
+        "y": 130.0
+      },
+      "isSafeZone": false,
+      "isLairCorruptionActive": false,
+      "walkableRects": [
+        {
+          "x": 180.0,
+          "y": 70.0,
+          "width": 500.0,
+          "height": 280.0
+        },
+        {
+          "x": 310.0,
+          "y": 310.0,
+          "width": 240.0,
+          "height": 280.0
+        },
+        {
+          "x": 160.0,
+          "y": 550.0,
+          "width": 540.0,
+          "height": 320.0
+        }
+      ],
+      "obstacles": [
+        {
+          "x": 250.0,
+          "y": 650.0,
+          "width": 68.0,
+          "height": 68.0,
+          "kind": "OBSIDIAN_SPIRE"
+        },
+        {
+          "x": 540.0,
+          "y": 650.0,
+          "width": 68.0,
+          "height": 68.0,
+          "kind": "OBSIDIAN_SPIRE"
+        }
+      ],
+      "exits": [
+        {
+          "label": "N: Havenreach",
+          "direction": "NORTH",
+          "position": {
+            "x": 430.0,
+            "y": 105.0
+          },
+          "radius": 44.0,
+          "targetZone": "TOWN_HAVEN",
+          "spawnPos": {
+            "x": 430.0,
+            "y": 720.0
+          },
+          "accentColor": "#FFE5B85B"
+        },
+        {
+          "label": "S: Quarry",
+          "direction": "SOUTH",
+          "position": {
+            "x": 430.0,
+            "y": 835.0
+          },
+          "radius": 44.0,
+          "targetZone": "SOUTH_2",
+          "spawnPos": {
+            "x": 430.0,
+            "y": 130.0
+          },
+          "accentColor": "#FF22C55E"
+        }
+      ],
+      "interactables": [
+        {
+          "id": "lore_south_1",
+          "label": "Basalt Monolith",
+          "type": "LORE_TABLET",
+          "position": {
+            "x": 230.0,
+            "y": 200.0
+          },
+          "radius": 46.0,
+          "accentColor": "#FF22C55E"
+        }
+      ],
+      "enemySpawns": [
+        {
+          "archetype": "DUNE_STALKER",
+          "position": {
+            "x": 430.0,
+            "y": 450.0
+          }
+        },
+        {
+          "archetype": "DUNE_STALKER",
+          "position": {
+            "x": 430.0,
+            "y": 710.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "SOUTH_2",
+      "title": "Shattered Quarry",
+      "subtitle": "Southern Sands · II",
+      "virtueTheme": "Earth & Stubbornness",
+      "difficultyLabel": "Mini-Boss Trial",
+      "worldWidth": 860.0,
+      "worldHeight": 940.0,
+      "groundBaseColor": "#FF1C1B13",
+      "groundAccentColor": "#FF2E2D1B",
+      "particleColor": "#FF22C55E",
+      "defaultSpawn": {
+        "x": 430.0,
+        "y": 130.0
+      },
+      "isSafeZone": false,
+      "isLairCorruptionActive": false,
+      "walkableRects": [
+        {
+          "x": 200.0,
+          "y": 70.0,
+          "width": 460.0,
+          "height": 270.0
+        },
+        {
+          "x": 330.0,
+          "y": 300.0,
+          "width": 200.0,
+          "height": 240.0
+        },
+        {
+          "x": 140.0,
+          "y": 500.0,
+          "width": 580.0,
+          "height": 370.0
+        }
+      ],
+      "obstacles": [
+        {
+          "x": 250.0,
+          "y": 630.0,
+          "width": 64.0,
+          "height": 64.0,
+          "kind": "STONE_PILLAR"
+        },
+        {
+          "x": 550.0,
+          "y": 630.0,
+          "width": 64.0,
+          "height": 64.0,
+          "kind": "STONE_PILLAR"
+        }
+      ],
+      "exits": [
+        {
+          "label": "N: Border",
+          "direction": "NORTH",
+          "position": {
+            "x": 430.0,
+            "y": 105.0
+          },
+          "radius": 44.0,
+          "targetZone": "SOUTH_1",
+          "spawnPos": {
+            "x": 430.0,
+            "y": 765.0
+          },
+          "accentColor": "#FF22C55E"
+        },
+        {
+          "label": "S: Monolith Way",
+          "direction": "SOUTH",
+          "position": {
+            "x": 430.0,
+            "y": 835.0
+          },
+          "radius": 44.0,
+          "targetZone": "SOUTH_3",
+          "spawnPos": {
+            "x": 430.0,
+            "y": 125.0
+          },
+          "accentColor": "#FF22C55E"
+        }
+      ],
+      "interactables": [],
+      "enemySpawns": [
+        {
+          "archetype": "DUNE_STALKER",
+          "position": {
+            "x": 430.0,
+            "y": 390.0
+          }
+        },
+        {
+          "archetype": "MINIBOSS_QUARRY_WARDEN",
+          "position": {
+            "x": 430.0,
+            "y": 685.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "SOUTH_3",
+      "title": "Monolith Causeway",
+      "subtitle": "Southern Sands · III",
+      "virtueTheme": "Earth & Stubbornness",
+      "difficultyLabel": "High · Stage 3",
+      "worldWidth": 860.0,
+      "worldHeight": 940.0,
+      "groundBaseColor": "#FF1A1812",
+      "groundAccentColor": "#FF2F281A",
+      "particleColor": "#FF22C55E",
+      "defaultSpawn": {
+        "x": 430.0,
+        "y": 125.0
+      },
+      "isSafeZone": false,
+      "isLairCorruptionActive": false,
+      "walkableRects": [
+        {
+          "x": 150.0,
+          "y": 70.0,
+          "width": 560.0,
+          "height": 250.0
+        },
+        {
+          "x": 330.0,
+          "y": 280.0,
+          "width": 200.0,
+          "height": 380.0
+        },
+        {
+          "x": 150.0,
+          "y": 620.0,
+          "width": 560.0,
+          "height": 260.0
+        }
+      ],
+      "obstacles": [
+        {
+          "x": 240.0,
+          "y": 150.0,
+          "width": 56.0,
+          "height": 56.0,
+          "kind": "OBSIDIAN_SPIRE"
+        },
+        {
+          "x": 560.0,
+          "y": 700.0,
+          "width": 56.0,
+          "height": 56.0,
+          "kind": "OBSIDIAN_SPIRE"
+        }
+      ],
+      "exits": [
+        {
+          "label": "N: Quarry",
+          "direction": "NORTH",
+          "position": {
+            "x": 430.0,
+            "y": 105.0
+          },
+          "radius": 44.0,
+          "targetZone": "SOUTH_2",
+          "spawnPos": {
+            "x": 430.0,
+            "y": 770.0
+          },
+          "accentColor": "#FF22C55E"
+        },
+        {
+          "label": "S: Iron Bastion",
+          "direction": "SOUTH",
+          "position": {
+            "x": 430.0,
+            "y": 845.0
+          },
+          "radius": 44.0,
+          "targetZone": "SOUTH_4",
+          "spawnPos": {
+            "x": 450.0,
+            "y": 125.0
+          },
+          "accentColor": "#FF22C55E"
+        }
+      ],
+      "interactables": [],
+      "enemySpawns": [
+        {
+          "archetype": "DUNE_STALKER",
+          "position": {
+            "x": 430.0,
+            "y": 440.0
+          }
+        },
+        {
+          "archetype": "BASALT_GOLEM",
+          "position": {
+            "x": 430.0,
+            "y": 720.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "SOUTH_4",
+      "title": "Iron Bastion",
+      "subtitle": "Citadel of Stone · IV",
+      "virtueTheme": "Earth & Stubbornness",
+      "difficultyLabel": "Cardinal Trial",
+      "worldWidth": 900.0,
+      "worldHeight": 880.0,
+      "groundBaseColor": "#FF171612",
+      "groundAccentColor": "#FF2B281E",
+      "particleColor": "#FF22C55E",
+      "defaultSpawn": {
+        "x": 450.0,
+        "y": 125.0
+      },
+      "isSafeZone": false,
+      "isLairCorruptionActive": false,
+      "walkableRects": [
+        {
+          "x": 330.0,
+          "y": 70.0,
+          "width": 240.0,
+          "height": 210.0
+        },
+        {
+          "x": 120.0,
+          "y": 240.0,
+          "width": 660.0,
+          "height": 540.0
+        }
+      ],
+      "obstacles": [
+        {
+          "x": 240.0,
+          "y": 380.0,
+          "width": 68.0,
+          "height": 68.0,
+          "kind": "STONE_PILLAR"
+        },
+        {
+          "x": 592.0,
+          "y": 380.0,
+          "width": 68.0,
+          "height": 68.0,
+          "kind": "STONE_PILLAR"
+        }
+      ],
+      "exits": [
+        {
+          "label": "N: Monolith Way",
+          "direction": "NORTH",
+          "position": {
+            "x": 450.0,
+            "y": 105.0
+          },
+          "radius": 44.0,
+          "targetZone": "SOUTH_3",
+          "spawnPos": {
+            "x": 430.0,
+            "y": 775.0
+          },
+          "accentColor": "#FF22C55E"
+        }
+      ],
+      "interactables": [
+        {
+          "id": "lore_south_4",
+          "label": "Bastion Slab",
+          "type": "LORE_TABLET",
+          "position": {
+            "x": 230.0,
+            "y": 300.0
+          },
+          "radius": 46.0,
+          "accentColor": "#FF22C55E"
+        }
+      ],
+      "enemySpawns": [
+        {
+          "archetype": "BASALT_GOLEM",
+          "position": {
+            "x": 450.0,
+            "y": 400.0
+          }
+        },
+        {
+          "archetype": "BOSS_EARTH_BASTION",
+          "position": {
+            "x": 450.0,
+            "y": 625.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "FINAL_SANCTUM",
+      "title": "The Obsidian Sanctum",
+      "subtitle": "Mirror Beyond the Village",
+      "virtueTheme": "Misuse of All Four",
+      "difficultyLabel": "Final Reckoning",
+      "worldWidth": 920.0,
+      "worldHeight": 960.0,
+      "groundBaseColor": "#FF0D0B14",
+      "groundAccentColor": "#FF1D172B",
+      "particleColor": "#FF9CA3AF",
+      "defaultSpawn": {
+        "x": 460.0,
+        "y": 145.0
+      },
+      "isSafeZone": false,
+      "isLairCorruptionActive": true,
+      "walkableRects": [
+        {
+          "x": 330.0,
+          "y": 70.0,
+          "width": 260.0,
+          "height": 240.0
+        },
+        {
+          "x": 120.0,
+          "y": 260.0,
+          "width": 680.0,
+          "height": 520.0
+        },
+        {
+          "x": 240.0,
+          "y": 190.0,
+          "width": 440.0,
+          "height": 680.0
+        }
+      ],
+      "obstacles": [
+        {
+          "x": 250.0,
+          "y": 360.0,
+          "width": 60.0,
+          "height": 60.0,
+          "kind": "OBSIDIAN_SPIRE"
+        },
+        {
+          "x": 610.0,
+          "y": 360.0,
+          "width": 60.0,
+          "height": 60.0,
+          "kind": "OBSIDIAN_SPIRE"
+        },
+        {
+          "x": 250.0,
+          "y": 630.0,
+          "width": 60.0,
+          "height": 60.0,
+          "kind": "OBSIDIAN_SPIRE"
+        },
+        {
+          "x": 610.0,
+          "y": 630.0,
+          "width": 60.0,
+          "height": 60.0,
+          "kind": "OBSIDIAN_SPIRE"
+        }
+      ],
+      "exits": [
+        {
+          "label": "Return: Havenreach",
+          "direction": "NORTH",
+          "position": {
+            "x": 460.0,
+            "y": 105.0
+          },
+          "radius": 44.0,
+          "targetZone": "TOWN_HAVEN",
+          "spawnPos": {
+            "x": 430.0,
+            "y": 515.0
+          },
+          "accentColor": "#FFE5B85B"
+        }
+      ],
+      "interactables": [
+        {
+          "id": "lore_lair_mirror",
+          "label": "Cracked Mirror",
+          "type": "LORE_TABLET",
+          "position": {
+            "x": 215.0,
+            "y": 520.0
+          },
+          "radius": 46.0,
+          "accentColor": "#FF9CA3AF"
+        }
+      ],
+      "enemySpawns": [
+        {
+          "archetype": "HOLLOW_ACOLYTE",
+          "position": {
+            "x": 330.0,
+            "y": 440.0
+          }
+        },
+        {
+          "archetype": "HOLLOW_ACOLYTE",
+          "position": {
+            "x": 590.0,
+            "y": 440.0
+          }
+        },
+        {
+          "archetype": "BOSS_HOLLOW_SOVEREIGN",
+          "position": {
+            "x": 460.0,
+            "y": 660.0
+          }
+        }
+      ]
+    }
+  ]
+}

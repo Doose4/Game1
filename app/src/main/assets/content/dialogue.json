@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 1,
+  "entries": [
+    {
+      "id": "npc_elder",
+      "interactableId": "npc_elder",
+      "zoneId": "TOWN_HAVEN",
+      "category": "ELDER_DIALOGUE",
+      "title": "Elder Maren — Keeper of the Compass",
+      "body": "Four virtues anchor our realm: Tranquility North, Fluidity East, Passion West, and Stubbornness South.\n\nEach path stretches across four zones. Defeat the Stage-2 guardian to awaken that element's Strong spell, then claim the Stage-4 Sigil. Once all four Sigils shine, the Mirror Portal in our square will open to Malakor's Sanctum.",
+      "loreFlagId": null
+    },
+    {
+      "id": "lore_lair_mirror",
+      "interactableId": "lore_lair_mirror",
+      "zoneId": "FINAL_SANCTUM",
+      "category": "LORE_TABLET",
+      "title": "A Whisper in the Glass",
+      "body": "Here, stillness freezes breath, currents pull the trusting underfoot, fervor turns to blind ruin, and stone refuses mercy.",
+      "loreFlagId": "LORE_LAIR_MIRROR"
+    },
+    {
+      "id": "lore_north_1",
+      "interactableId": "lore_north_1",
+      "zoneId": "NORTH_1",
+      "category": "LORE_TABLET",
+      "title": "Inscription of Quiet Breath",
+      "body": "Air calms the storm within—every wind spell mends a fragment of vitality. Beware Flame ahead, for uncontrolled passion scorches tranquil air.",
+      "loreFlagId": "LORE_NORTH_1"
+    },
+    {
+      "id": "lore_castle_4",
+      "interactableId": "lore_castle_4",
+      "zoneId": "NORTH_4",
+      "category": "LORE_TABLET",
+      "title": "Steward's Decree",
+      "body": "Aurelia keeps the high battlements calm. Meet her stillness with steady breath—and never mistake apathy for peace.",
+      "loreFlagId": "LORE_CASTLE_STILLNESS"
+    },
+    {
+      "id": "lore_east_1",
+      "interactableId": "lore_east_1",
+      "zoneId": "EAST_1",
+      "category": "LORE_TABLET",
+      "title": "Hymn of the Ebb",
+      "body": "Water chills fierce beasts and hastens your stride—use that agility to slip behind slower foes. Beware Stone, for earth dams the tide.",
+      "loreFlagId": "LORE_EAST_1"
+    },
+    {
+      "id": "lore_east_4",
+      "interactableId": "lore_east_4",
+      "zoneId": "EAST_4",
+      "category": "LORE_TABLET",
+      "title": "Oath of the Current",
+      "body": "Nerissa bends every wave to test resolve. Stay mobile—fluidity answers force with graceful motion.",
+      "loreFlagId": "LORE_EAST_GROTTO"
+    },
+    {
+      "id": "lore_west_1",
+      "interactableId": "lore_west_1",
+      "zoneId": "WEST_1",
+      "category": "LORE_TABLET",
+      "title": "Cairn of the Hearth-Spark",
+      "body": "Flame burns brightest and hits hardest—yet reckless Fire AoEs scorch the caster too. Water quenches flame swiftly.",
+      "loreFlagId": "LORE_WEST_1"
+    },
+    {
+      "id": "npc_hermit",
+      "interactableId": "npc_hermit",
+      "zoneId": "WEST_4",
+      "category": "PYRE_HERMIT",
+      "title": "Solon, The Pyre Hermit",
+      "body": "Passion is the courage to act—never the excuse to burn wildly. Face my forge trial cleanly and claim the Sigil of Flame.",
+      "loreFlagId": "LORE_HERMIT_COUNSEL"
+    },
+    {
+      "id": "lore_south_1",
+      "interactableId": "lore_south_1",
+      "zoneId": "SOUTH_1",
+      "category": "LORE_TABLET",
+      "title": "Carving in Unyielding Stone",
+      "body": "Earth fortifies your guard and shatters enemy armor (+30% damage taken). Air cuts swiftly through stubborn stone.",
+      "loreFlagId": "LORE_SOUTH_1"
+    },
+    {
+      "id": "lore_south_4",
+      "interactableId": "lore_south_4",
+      "zoneId": "SOUTH_4",
+      "category": "LORE_TABLET",
+      "title": "Code of the Shieldwall",
+      "body": "Tauron stands unyielding. Sunder his armor or strike swiftly with wind to claim the Earth Sigil.",
+      "loreFlagId": "LORE_SOUTH_BASTION"
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Veiled Compass</string>
+    <string name="cd_obsidian_lair_artwork">The Obsidian Lair gateway</string>
+    <string name="cd_menu_button">Open game menu</string>
+    <string name="label_aether_shards">Shards</string>
+    <string name="label_interact">Interact</string>
+    <string name="label_hearth_healed">Hearth restored your vitality and recorded your journey.</string>
+    <string name="label_campaign_complete">The Mirror Is Mended</string>
+</resources>

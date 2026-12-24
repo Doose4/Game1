@@ -1,0 +1,6 @@
+{
+  "name": "Veiled Compass",
+  "description": "A 2D top-down semi turn-based fantasy action RPG with five elemental magic schools and a four-realm cardinal campaign.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

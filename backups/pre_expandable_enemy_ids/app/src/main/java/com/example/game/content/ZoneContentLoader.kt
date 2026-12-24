@@ -1,0 +1,875 @@
+package com.example.game.content
+
+import com.example.game.CardinalDirection
+import com.example.game.DialogueInteractableRef
+import com.example.game.EnemyArchetype
+import com.example.game.EnemyCatalog
+import com.example.game.EnemyRegistry
+import com.example.game.EnemySpawn
+import com.example.game.InteractableNode
+import com.example.game.InteractableType
+import com.example.game.MapDialogueRegistry
+import com.example.game.ObstacleKind
+import com.example.game.ObstacleRect
+import com.example.game.RoomRect
+import com.example.game.Vec2
+import com.example.game.WorldZones
+import com.example.game.ZoneCatalogSource
+import com.example.game.ZoneDefinition
+import com.example.game.ZoneExit
+import com.example.game.ZoneId
+import com.example.game.movement.CollisionSystem
+import com.squareup.moshi.JsonDataException
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import java.io.IOException
+import java.io.InputStream
+
+/**
+ * Moshi DTO for the root `zones.json` document.
+ */
+data class ZonesFileDto(
+    val schemaVersion: Int? = null,
+    val zones: List<ZoneJsonDto?>? = null
+)
+
+data class Vec2JsonDto(
+    val x: Float? = null,
+    val y: Float? = null
+)
+
+data class RoomRectJsonDto(
+    val x: Float? = null,
+    val y: Float? = null,
+    val width: Float? = null,
+    val height: Float? = null
+)
+
+data class ObstacleRectJsonDto(
+    val x: Float? = null,
+    val y: Float? = null,
+    val width: Float? = null,
+    val height: Float? = null,
+    val kind: String? = null
+)
+
+data class ZoneExitJsonDto(
+    val label: String? = null,
+    val direction: String? = null,
+    val position: Vec2JsonDto? = null,
+    val radius: Float? = null,
+    val targetZone: String? = null,
+    val spawnPos: Vec2JsonDto? = null,
+    val accentColor: String? = null
+)
+
+data class InteractableNodeJsonDto(
+    val id: String? = null,
+    val label: String? = null,
+    val type: String? = null,
+    val position: Vec2JsonDto? = null,
+    val radius: Float? = null,
+    val accentColor: String? = null
+)
+
+data class EnemySpawnJsonDto(
+    val archetype: String? = null,
+    val position: Vec2JsonDto? = null
+)
+
+data class ZoneJsonDto(
+    val id: String? = null,
+    val title: String? = null,
+    val subtitle: String? = null,
+    val virtueTheme: String? = null,
+    val difficultyLabel: String? = null,
+    val worldWidth: Float? = null,
+    val worldHeight: Float? = null,
+    val groundBaseColor: String? = null,
+    val groundAccentColor: String? = null,
+    val particleColor: String? = null,
+    val defaultSpawn: Vec2JsonDto? = null,
+    val isSafeZone: Boolean? = null,
+    val isLairCorruptionActive: Boolean? = null,
+    val walkableRects: List<RoomRectJsonDto?>? = null,
+    val obstacles: List<ObstacleRectJsonDto?>? = null,
+    val exits: List<ZoneExitJsonDto?>? = null,
+    val interactables: List<InteractableNodeJsonDto?>? = null,
+    val enemySpawns: List<EnemySpawnJsonDto?>? = null
+)
+
+data class ZoneValidationError(
+    val file: String,
+    val zoneId: String,
+    val field: String,
+    val message: String
+) {
+    override fun toString(): String = "[$file -> $zoneId.$field] $message"
+}
+
+class ZoneValidationException(
+    val errors: List<ZoneValidationError>
+) : IllegalArgumentException(
+    "Zone content validation failed with ${errors.size} error(s):\n" +
+        errors.joinToString(separator = "\n") { " - $it" }
+)
+
+/**
+ * Pure-Kotlin Moshi loader and validator for `zones.json`.
+ */
+object ZoneContentLoader {
+
+    const val SUPPORTED_SCHEMA_VERSION: Int = 1
+    const val DEFAULT_ZONES_FILE: String = "zones.json"
+
+    private val moshi: Moshi = Moshi.Builder()
+        .addLast(KotlinJsonAdapterFactory())
+        .build()
+
+    private val fileAdapter = moshi.adapter(ZonesFileDto::class.java)
+
+    fun loadFromStream(
+        inputStream: InputStream,
+        fileName: String = DEFAULT_ZONES_FILE,
+        enemyRegistry: EnemyRegistry = EnemyCatalog,
+        expectedDialogueRefs: List<DialogueInteractableRef> = WorldZones.builtinDialogueRefs()
+    ): List<ZoneDefinition> {
+        val json = try {
+            inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } catch (e: IOException) {
+            throw ZoneValidationException(
+                listOf(
+                    ZoneValidationError(
+                        file = fileName,
+                        zoneId = "<file>",
+                        field = "io",
+                        message = "Failed to read JSON stream: ${e.message ?: "unknown I/O error"}"
+                    )
+                )
+            )
+        }
+        return loadFromJson(json, fileName, enemyRegistry, expectedDialogueRefs)
+    }
+
+    fun loadFromJson(
+        json: String,
+        fileName: String = DEFAULT_ZONES_FILE,
+        enemyRegistry: EnemyRegistry = EnemyCatalog,
+        expectedDialogueRefs: List<DialogueInteractableRef> = WorldZones.builtinDialogueRefs()
+    ): List<ZoneDefinition> {
+        if (json.isBlank()) {
+            throw ZoneValidationException(
+                listOf(
+                    ZoneValidationError(
+                        file = fileName,
+                        zoneId = "<file>",
+                        field = "root",
+                        message = "JSON content is empty."
+                    )
+                )
+            )
+        }
+
+        val parsed = try {
+            fileAdapter.fromJson(json)
+        } catch (e: JsonDataException) {
+            throw ZoneValidationException(
+                listOf(
+                    ZoneValidationError(
+                        file = fileName,
+                        zoneId = "<file>",
+                        field = "json",
+                        message = "Invalid zone JSON structure or field type: ${e.message ?: "malformed data"}"
+                    )
+                )
+            )
+        } catch (e: IOException) {
+            throw ZoneValidationException(
+                listOf(
+                    ZoneValidationError(
+                        file = fileName,
+                        zoneId = "<file>",
+                        field = "json",
+                        message = "Malformed JSON syntax: ${e.message ?: "syntax error"}"
+                    )
+                )
+            )
+        }
+
+        if (parsed == null) {
+            throw ZoneValidationException(
+                listOf(
+                    ZoneValidationError(
+                        file = fileName,
+                        zoneId = "<file>",
+                        field = "root",
+                        message = "Top-level JSON object was null."
+                    )
+                )
+            )
+        }
+
+        return ZoneContentValidator.validateAndConvert(
+            fileDto = parsed,
+            fileName = fileName,
+            enemyRegistry = enemyRegistry,
+            expectedDialogueRefs = expectedDialogueRefs
+        )
+    }
+}
+
+object ZoneContentValidator {
+
+    const val PLAYER_COLLISION_RADIUS: Float = 18f
+    private val HEX_ARGB_REGEX = Regex("^#[0-9A-Fa-f]{8}$")
+
+    fun validateAndConvert(
+        fileDto: ZonesFileDto,
+        fileName: String = ZoneContentLoader.DEFAULT_ZONES_FILE,
+        enemyRegistry: EnemyRegistry = EnemyCatalog,
+        expectedDialogueRefs: List<DialogueInteractableRef> = WorldZones.builtinDialogueRefs()
+    ): List<ZoneDefinition> {
+        val errors = mutableListOf<ZoneValidationError>()
+
+        when (val version = fileDto.schemaVersion) {
+            null -> errors += ZoneValidationError(
+                file = fileName,
+                zoneId = "<file>",
+                field = "schemaVersion",
+                message = "Missing required field 'schemaVersion'."
+            )
+            !in ZoneContentLoader.SUPPORTED_SCHEMA_VERSION..ZoneContentLoader.SUPPORTED_SCHEMA_VERSION -> {
+                errors += ZoneValidationError(
+                    file = fileName,
+                    zoneId = "<file>",
+                    field = "schemaVersion",
+                    message = "Unsupported schemaVersion '$version' (expected ${ZoneContentLoader.SUPPORTED_SCHEMA_VERSION})."
+                )
+            }
+        }
+
+        val rawZones = fileDto.zones
+        if (rawZones == null) {
+            errors += ZoneValidationError(
+                file = fileName,
+                zoneId = "<file>",
+                field = "zones",
+                message = "Missing required 'zones' array."
+            )
+            throw ZoneValidationException(errors)
+        }
+        if (rawZones.isEmpty()) {
+            errors += ZoneValidationError(
+                file = fileName,
+                zoneId = "<file>",
+                field = "zones",
+                message = "'zones' array must not be empty."
+            )
+            throw ZoneValidationException(errors)
+        }
+
+        val seenZoneIds = mutableSetOf<String>()
+        val seenInteractableIds = mutableSetOf<String>()
+        val seenDialogueInteractables = mutableSetOf<String>()
+        val expectedRefByInteractable = expectedDialogueRefs.associateBy { it.interactableId }
+        val result = ArrayList<ZoneDefinition>(rawZones.size)
+
+        rawZones.forEachIndexed { index, dto ->
+            val fallbackLabel = "#$index"
+            if (dto == null) {
+                errors += ZoneValidationError(
+                    file = fileName,
+                    zoneId = fallbackLabel,
+                    field = "<entry>",
+                    message = "Zone entry at index $index must not be null."
+                )
+                return@forEachIndexed
+            }
+
+            val zoneLabel = dto.id?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackLabel
+
+            val zoneId = parseZoneIdString(
+                raw = dto.id,
+                fileName = fileName,
+                zoneLabel = zoneLabel,
+                field = "id",
+                errors = errors
+            )
+            if (zoneId != null && !seenZoneIds.add(zoneId)) {
+                errors += ZoneValidationError(
+                    file = fileName,
+                    zoneId = zoneLabel,
+                    field = "id",
+                    message = "Duplicate zone id '$zoneId'."
+                )
+            }
+
+            val title = requireNonBlankString(dto.title, fileName, zoneLabel, "title", errors)
+            val subtitle = requireNonBlankString(dto.subtitle, fileName, zoneLabel, "subtitle", errors)
+            val virtueTheme = requireNonBlankString(dto.virtueTheme, fileName, zoneLabel, "virtueTheme", errors)
+            val difficultyLabel = requireNonBlankString(dto.difficultyLabel, fileName, zoneLabel, "difficultyLabel", errors)
+
+            val worldWidth = requirePositiveFloat(dto.worldWidth, fileName, zoneLabel, "worldWidth", errors)
+            val worldHeight = requirePositiveFloat(dto.worldHeight, fileName, zoneLabel, "worldHeight", errors)
+
+            val groundBaseColorArgb = parseArgbHex(dto.groundBaseColor, fileName, zoneLabel, "groundBaseColor", errors)
+            val groundAccentColorArgb = parseArgbHex(dto.groundAccentColor, fileName, zoneLabel, "groundAccentColor", errors)
+            val particleColorArgb = parseArgbHex(dto.particleColor, fileName, zoneLabel, "particleColor", errors)
+
+            val defaultSpawn = parseVec2(dto.defaultSpawn, fileName, zoneLabel, "defaultSpawn", errors)
+            val isSafeZone = dto.isSafeZone ?: false
+            val isLairCorruptionActive = dto.isLairCorruptionActive ?: false
+
+            val walkableRects = parseWalkableRects(dto.walkableRects, fileName, zoneLabel, errors)
+            val obstacles = parseObstacles(dto.obstacles, fileName, zoneLabel, errors)
+            val exits = parseExits(dto.exits, fileName, zoneLabel, errors)
+            val interactables = parseInteractables(
+                rawList = dto.interactables,
+                fileName = fileName,
+                zoneLabel = zoneLabel,
+                zoneId = zoneId,
+                seenInteractableIds = seenInteractableIds,
+                seenDialogueInteractables = seenDialogueInteractables,
+                expectedRefByInteractable = expectedRefByInteractable,
+                errors = errors
+            )
+            val enemySpawns = parseEnemySpawns(dto.enemySpawns, fileName, zoneLabel, enemyRegistry, errors)
+
+            if (defaultSpawn != null && walkableRects != null && walkableRects.isNotEmpty() && obstacles != null) {
+                if (CollisionSystem.isPointBlocked(defaultSpawn, PLAYER_COLLISION_RADIUS, walkableRects, obstacles)) {
+                    errors += ZoneValidationError(
+                        file = fileName,
+                        zoneId = zoneLabel,
+                        field = "defaultSpawn",
+                        message = "defaultSpawn (${defaultSpawn.x}, ${defaultSpawn.y}) is blocked by void or obstacle for player radius $PLAYER_COLLISION_RADIUS."
+                    )
+                }
+            }
+
+            if (
+                zoneId != null &&
+                title != null &&
+                subtitle != null &&
+                virtueTheme != null &&
+                difficultyLabel != null &&
+                worldWidth != null &&
+                worldHeight != null &&
+                groundBaseColorArgb != null &&
+                groundAccentColorArgb != null &&
+                particleColorArgb != null &&
+                defaultSpawn != null &&
+                walkableRects != null &&
+                obstacles != null &&
+                exits != null &&
+                interactables != null &&
+                enemySpawns != null
+            ) {
+                result += ZoneDefinition(
+                    id = zoneId,
+                    title = title,
+                    subtitle = subtitle,
+                    virtueTheme = virtueTheme,
+                    difficultyLabel = difficultyLabel,
+                    worldWidth = worldWidth,
+                    worldHeight = worldHeight,
+                    groundBaseColorArgb = groundBaseColorArgb,
+                    groundAccentColorArgb = groundAccentColorArgb,
+                    particleColorArgb = particleColorArgb,
+                    defaultSpawn = defaultSpawn,
+                    isSafeZone = isSafeZone,
+                    isLairCorruptionActive = isLairCorruptionActive,
+                    walkableRects = walkableRects,
+                    obstacles = obstacles,
+                    exits = exits,
+                    interactables = interactables,
+                    enemySpawns = enemySpawns
+                )
+            }
+        }
+
+        if (ZoneId.TOWN_HAVEN.name !in seenZoneIds) {
+            errors += ZoneValidationError(
+                file = fileName,
+                zoneId = ZoneId.TOWN_HAVEN.name,
+                field = "id",
+                message = "Missing required safe haven zone definition '${ZoneId.TOWN_HAVEN.name}'."
+            )
+        }
+
+        for (ref in expectedDialogueRefs) {
+            if (ref.interactableId !in seenDialogueInteractables) {
+                errors += ZoneValidationError(
+                    file = fileName,
+                    zoneId = ref.zoneId,
+                    field = "interactables",
+                    message = "Missing required dialogue/lore interactable '${ref.interactableId}' (${ref.category.name}) in zone '${ref.zoneId}'."
+                )
+            }
+        }
+
+        val zoneById = result.associateBy { it.id }
+        for (zone in result) {
+            zone.exits.forEachIndexed { exitIndex, exit ->
+                val target = zoneById[exit.targetZone]
+                if (target == null) {
+                    if (exit.targetZone !in seenZoneIds) {
+                        errors += ZoneValidationError(
+                            file = fileName,
+                            zoneId = zone.id,
+                            field = "exits[$exitIndex].targetZone",
+                            message = "Exit '${exit.label}' references unknown targetZone '${exit.targetZone}'."
+                        )
+                    }
+                    return@forEachIndexed
+                }
+                if (CollisionSystem.isPointBlocked(exit.spawnPos, PLAYER_COLLISION_RADIUS, target.walkableRects, target.obstacles)) {
+                    errors += ZoneValidationError(
+                        file = fileName,
+                        zoneId = zone.id,
+                        field = "exits[$exitIndex].spawnPos",
+                        message = "Exit '${exit.label}' spawnPos (${exit.spawnPos.x}, ${exit.spawnPos.y}) in target zone '${target.id}' is blocked by void or obstacle for player radius $PLAYER_COLLISION_RADIUS."
+                    )
+                }
+            }
+        }
+
+        if (errors.isNotEmpty()) {
+            throw ZoneValidationException(errors)
+        }
+        return result
+    }
+
+    private fun parseWalkableRects(
+        rawList: List<RoomRectJsonDto?>?,
+        fileName: String,
+        zoneLabel: String,
+        errors: MutableList<ZoneValidationError>
+    ): List<RoomRect>? {
+        if (rawList == null) {
+            errors += ZoneValidationError(fileName, zoneLabel, "walkableRects", "Missing required 'walkableRects' array.")
+            return null
+        }
+        if (rawList.isEmpty()) {
+            errors += ZoneValidationError(fileName, zoneLabel, "walkableRects", "'walkableRects' array must not be empty.")
+            return null
+        }
+        val list = ArrayList<RoomRect>(rawList.size)
+        var allValid = true
+        rawList.forEachIndexed { idx, dto ->
+            val prefix = "walkableRects[$idx]"
+            if (dto == null) {
+                errors += ZoneValidationError(fileName, zoneLabel, prefix, "Walkable rect entry must not be null.")
+                allValid = false
+                return@forEachIndexed
+            }
+            val x = requireFiniteFloat(dto.x, fileName, zoneLabel, "$prefix.x", errors)
+            val y = requireFiniteFloat(dto.y, fileName, zoneLabel, "$prefix.y", errors)
+            val width = requirePositiveFloat(dto.width, fileName, zoneLabel, "$prefix.width", errors)
+            val height = requirePositiveFloat(dto.height, fileName, zoneLabel, "$prefix.height", errors)
+            if (x != null && y != null && width != null && height != null) {
+                list += RoomRect(x = x, y = y, width = width, height = height)
+            } else {
+                allValid = false
+            }
+        }
+        return if (allValid) list else null
+    }
+
+    private fun parseObstacles(
+        rawList: List<ObstacleRectJsonDto?>?,
+        fileName: String,
+        zoneLabel: String,
+        errors: MutableList<ZoneValidationError>
+    ): List<ObstacleRect>? {
+        if (rawList == null) {
+            errors += ZoneValidationError(fileName, zoneLabel, "obstacles", "Missing required 'obstacles' array.")
+            return null
+        }
+        val list = ArrayList<ObstacleRect>(rawList.size)
+        var allValid = true
+        rawList.forEachIndexed { idx, dto ->
+            val prefix = "obstacles[$idx]"
+            if (dto == null) {
+                errors += ZoneValidationError(fileName, zoneLabel, prefix, "Obstacle entry must not be null.")
+                allValid = false
+                return@forEachIndexed
+            }
+            val x = requireFiniteFloat(dto.x, fileName, zoneLabel, "$prefix.x", errors)
+            val y = requireFiniteFloat(dto.y, fileName, zoneLabel, "$prefix.y", errors)
+            val width = requirePositiveFloat(dto.width, fileName, zoneLabel, "$prefix.width", errors)
+            val height = requirePositiveFloat(dto.height, fileName, zoneLabel, "$prefix.height", errors)
+            val kind = parseEnum<ObstacleKind>(dto.kind, fileName, zoneLabel, "$prefix.kind", errors)
+            if (x != null && y != null && width != null && height != null && kind != null) {
+                list += ObstacleRect(x = x, y = y, width = width, height = height, kind = kind)
+            } else {
+                allValid = false
+            }
+        }
+        return if (allValid) list else null
+    }
+
+    private fun parseExits(
+        rawList: List<ZoneExitJsonDto?>?,
+        fileName: String,
+        zoneLabel: String,
+        errors: MutableList<ZoneValidationError>
+    ): List<ZoneExit>? {
+        if (rawList == null) {
+            errors += ZoneValidationError(fileName, zoneLabel, "exits", "Missing required 'exits' array.")
+            return null
+        }
+        val list = ArrayList<ZoneExit>(rawList.size)
+        var allValid = true
+        rawList.forEachIndexed { idx, dto ->
+            val prefix = "exits[$idx]"
+            if (dto == null) {
+                errors += ZoneValidationError(fileName, zoneLabel, prefix, "Exit entry must not be null.")
+                allValid = false
+                return@forEachIndexed
+            }
+            val label = requireNonBlankString(dto.label, fileName, zoneLabel, "$prefix.label", errors)
+            val direction = parseEnum<CardinalDirection>(dto.direction, fileName, zoneLabel, "$prefix.direction", errors)
+            val position = parseVec2(dto.position, fileName, zoneLabel, "$prefix.position", errors)
+            val radius = requirePositiveFloat(dto.radius, fileName, zoneLabel, "$prefix.radius", errors)
+            val targetZone = parseZoneIdString(dto.targetZone, fileName, zoneLabel, "$prefix.targetZone", errors)
+            val spawnPos = parseVec2(dto.spawnPos, fileName, zoneLabel, "$prefix.spawnPos", errors)
+            val accentColor = parseArgbHex(dto.accentColor, fileName, zoneLabel, "$prefix.accentColor", errors)
+            if (
+                label != null &&
+                direction != null &&
+                position != null &&
+                radius != null &&
+                targetZone != null &&
+                spawnPos != null &&
+                accentColor != null
+            ) {
+                list += ZoneExit(
+                    label = label,
+                    direction = direction,
+                    position = position,
+                    radius = radius,
+                    targetZone = targetZone,
+                    spawnPos = spawnPos,
+                    accentColorArgb = accentColor
+                )
+            } else {
+                allValid = false
+            }
+        }
+        return if (allValid) list else null
+    }
+
+    private fun parseInteractables(
+        rawList: List<InteractableNodeJsonDto?>?,
+        fileName: String,
+        zoneLabel: String,
+        zoneId: String?,
+        seenInteractableIds: MutableSet<String>,
+        seenDialogueInteractables: MutableSet<String>,
+        expectedRefByInteractable: Map<String, DialogueInteractableRef>,
+        errors: MutableList<ZoneValidationError>
+    ): List<InteractableNode>? {
+        if (rawList == null) {
+            errors += ZoneValidationError(fileName, zoneLabel, "interactables", "Missing required 'interactables' array.")
+            return null
+        }
+        val list = ArrayList<InteractableNode>(rawList.size)
+        var allValid = true
+        rawList.forEachIndexed { idx, dto ->
+            val prefix = "interactables[$idx]"
+            if (dto == null) {
+                errors += ZoneValidationError(fileName, zoneLabel, prefix, "Interactable entry must not be null.")
+                allValid = false
+                return@forEachIndexed
+            }
+            val rawId = dto.id?.trim()
+            val id = if (rawId.isNullOrEmpty()) {
+                errors += ZoneValidationError(fileName, zoneLabel, "$prefix.id", "Missing or blank required field 'id'.")
+                null
+            } else if (!seenInteractableIds.add(rawId)) {
+                errors += ZoneValidationError(fileName, zoneLabel, "$prefix.id", "Duplicate interactable id '$rawId' across zones.")
+                null
+            } else {
+                rawId
+            }
+
+            val label = requireNonBlankString(dto.label, fileName, zoneLabel, "$prefix.label", errors)
+            val type = parseEnum<InteractableType>(dto.type, fileName, zoneLabel, "$prefix.type", errors)
+            val position = parseVec2(dto.position, fileName, zoneLabel, "$prefix.position", errors)
+            val radius = requirePositiveFloat(dto.radius, fileName, zoneLabel, "$prefix.radius", errors)
+            val accentColor = parseArgbHex(dto.accentColor, fileName, zoneLabel, "$prefix.accentColor", errors)
+
+            var dialogueRefValid = true
+            if (id != null && type != null && type in MapDialogueRegistry.DIALOGUE_INTERACTABLE_TYPES) {
+                val expectedRef = expectedRefByInteractable[id]
+                if (expectedRef == null) {
+                    errors += ZoneValidationError(
+                        file = fileName,
+                        zoneId = zoneLabel,
+                        field = "$prefix.id",
+                        message = "Unknown dialogue/lore interactable reference '$id' (${type.name})."
+                    )
+                    dialogueRefValid = false
+                } else {
+                    if (zoneId != null && expectedRef.zoneId != zoneId) {
+                        errors += ZoneValidationError(
+                            file = fileName,
+                            zoneId = zoneLabel,
+                            field = "$prefix.id",
+                            message = "Dialogue interactable '$id' belongs to zone '${expectedRef.zoneId}', not '$zoneId'."
+                        )
+                        dialogueRefValid = false
+                    }
+                    if (expectedRef.category != type) {
+                        errors += ZoneValidationError(
+                            file = fileName,
+                            zoneId = zoneLabel,
+                            field = "$prefix.type",
+                            message = "Dialogue interactable '$id' must have type '${expectedRef.category.name}', not '${type.name}'."
+                        )
+                        dialogueRefValid = false
+                    }
+                    if (dialogueRefValid) {
+                        seenDialogueInteractables.add(id)
+                    }
+                }
+            }
+
+            if (
+                id != null &&
+                label != null &&
+                type != null &&
+                position != null &&
+                radius != null &&
+                accentColor != null &&
+                dialogueRefValid
+            ) {
+                list += InteractableNode(
+                    id = id,
+                    label = label,
+                    type = type,
+                    position = position,
+                    radius = radius,
+                    accentColorArgb = accentColor
+                )
+            } else {
+                allValid = false
+            }
+        }
+        return if (allValid) list else null
+    }
+
+    private fun parseEnemySpawns(
+        rawList: List<EnemySpawnJsonDto?>?,
+        fileName: String,
+        zoneLabel: String,
+        enemyRegistry: EnemyRegistry,
+        errors: MutableList<ZoneValidationError>
+    ): List<EnemySpawn>? {
+        if (rawList == null) {
+            errors += ZoneValidationError(fileName, zoneLabel, "enemySpawns", "Missing required 'enemySpawns' array.")
+            return null
+        }
+        val list = ArrayList<EnemySpawn>(rawList.size)
+        var allValid = true
+        rawList.forEachIndexed { idx, dto ->
+            val prefix = "enemySpawns[$idx]"
+            if (dto == null) {
+                errors += ZoneValidationError(fileName, zoneLabel, prefix, "Enemy spawn entry must not be null.")
+                allValid = false
+                return@forEachIndexed
+            }
+            val archetype = parseEnum<EnemyArchetype>(dto.archetype, fileName, zoneLabel, "$prefix.archetype", errors)
+            val archetypeKnown = if (archetype != null && enemyRegistry.findById(archetype.name) == null) {
+                errors += ZoneValidationError(
+                    file = fileName,
+                    zoneId = zoneLabel,
+                    field = "$prefix.archetype",
+                    message = "Enemy archetype '${archetype.name}' is missing from active EnemyRegistry."
+                )
+                false
+            } else {
+                true
+            }
+            val position = parseVec2(dto.position, fileName, zoneLabel, "$prefix.position", errors)
+            if (archetype != null && archetypeKnown && position != null) {
+                list += EnemySpawn(archetype = archetype, position = position)
+            } else {
+                allValid = false
+            }
+        }
+        return if (allValid) list else null
+    }
+
+    private fun parseVec2(
+        dto: Vec2JsonDto?,
+        fileName: String,
+        zoneLabel: String,
+        field: String,
+        errors: MutableList<ZoneValidationError>
+    ): Vec2? {
+        if (dto == null) {
+            errors += ZoneValidationError(fileName, zoneLabel, field, "Missing required coordinate object '$field'.")
+            return null
+        }
+        val x = requireFiniteFloat(dto.x, fileName, zoneLabel, "$field.x", errors)
+        val y = requireFiniteFloat(dto.y, fileName, zoneLabel, "$field.y", errors)
+        return if (x != null && y != null) Vec2(x, y) else null
+    }
+
+    private fun parseArgbHex(
+        raw: String?,
+        fileName: String,
+        zoneLabel: String,
+        field: String,
+        errors: MutableList<ZoneValidationError>
+    ): Long? {
+        val trimmed = raw?.trim()
+        if (trimmed.isNullOrEmpty()) {
+            errors += ZoneValidationError(fileName, zoneLabel, field, "Missing or blank required ARGB hex color '$field'.")
+            return null
+        }
+        if (!HEX_ARGB_REGEX.matches(trimmed)) {
+            errors += ZoneValidationError(
+                file = fileName,
+                zoneId = zoneLabel,
+                field = field,
+                message = "Invalid 32-bit ARGB hex color '$trimmed' for '$field' (expected '#AARRGGBB')."
+            )
+            return null
+        }
+        return trimmed.substring(1).toLong(16)
+    }
+
+    private fun parseZoneIdString(
+        raw: String?,
+        fileName: String,
+        zoneLabel: String,
+        field: String,
+        errors: MutableList<ZoneValidationError>
+    ): String? {
+        val trimmed = raw?.trim()
+        if (trimmed.isNullOrEmpty()) {
+            errors += ZoneValidationError(
+                file = fileName,
+                zoneId = zoneLabel,
+                field = field,
+                message = "Missing or blank required zone id '$field'."
+            )
+            return null
+        }
+        if (!WorldZones.isValidZoneIdFormat(trimmed)) {
+            errors += ZoneValidationError(
+                file = fileName,
+                zoneId = zoneLabel,
+                field = field,
+                message = "Invalid zone id '$trimmed' for '$field' (allowed pattern: ${WorldZones.ZONE_ID_PATTERN.pattern})."
+            )
+            return null
+        }
+        return trimmed
+    }
+
+    private fun requireNonBlankString(
+        raw: String?,
+        fileName: String,
+        zoneLabel: String,
+        field: String,
+        errors: MutableList<ZoneValidationError>
+    ): String? {
+        if (raw == null || raw.isBlank()) {
+            errors += ZoneValidationError(fileName, zoneLabel, field, "Missing or blank required field '$field'.")
+            return null
+        }
+        return raw
+    }
+
+    private fun requireFiniteFloat(
+        value: Float?,
+        fileName: String,
+        zoneLabel: String,
+        field: String,
+        errors: MutableList<ZoneValidationError>
+    ): Float? {
+        if (value == null) {
+            errors += ZoneValidationError(fileName, zoneLabel, field, "Missing required numeric field '$field'.")
+            return null
+        }
+        if (!value.isFinite()) {
+            errors += ZoneValidationError(fileName, zoneLabel, field, "Field '$field' must be finite (got $value).")
+            return null
+        }
+        return value
+    }
+
+    private fun requirePositiveFloat(
+        value: Float?,
+        fileName: String,
+        zoneLabel: String,
+        field: String,
+        errors: MutableList<ZoneValidationError>
+    ): Float? {
+        if (value == null) {
+            errors += ZoneValidationError(fileName, zoneLabel, field, "Missing required numeric field '$field'.")
+            return null
+        }
+        if (!value.isFinite() || value <= 0f) {
+            errors += ZoneValidationError(fileName, zoneLabel, field, "Field '$field' must be > 0 (got $value).")
+            return null
+        }
+        return value
+    }
+
+    private inline fun <reified E : Enum<E>> parseEnum(
+        raw: String?,
+        fileName: String,
+        zoneId: String,
+        field: String,
+        errors: MutableList<ZoneValidationError>
+    ): E? {
+        val trimmed = raw?.trim()
+        if (trimmed.isNullOrEmpty()) {
+            errors += ZoneValidationError(
+                file = fileName,
+                zoneId = zoneId,
+                field = field,
+                message = "Missing or blank required enum field '$field'."
+            )
+            return null
+        }
+        val values = enumValues<E>()
+        val match = values.firstOrNull { it.name == trimmed }
+        if (match == null) {
+            errors += ZoneValidationError(
+                file = fileName,
+                zoneId = zoneId,
+                field = field,
+                message = "Unknown enum value '$trimmed' for '$field' (allowed: ${values.joinToString { it.name }})."
+            )
+        }
+        return match
+    }
+}
+
+object ZoneCatalogLoader {
+
+    fun loadIntoCatalogOrFallback(
+        openStream: () -> InputStream,
+        fileName: String = ZoneContentLoader.DEFAULT_ZONES_FILE,
+        enemyRegistry: EnemyRegistry = EnemyCatalog,
+        expectedDialogueRefs: List<DialogueInteractableRef> = WorldZones.builtinDialogueRefs(),
+        onFallback: ((Exception) -> Unit)? = null
+    ): ZoneCatalogSource {
+        return try {
+            val loaded = openStream().use { stream ->
+                ZoneContentLoader.loadFromStream(stream, fileName, enemyRegistry, expectedDialogueRefs)
+            }
+            WorldZones.installLoadedZones(loaded)
+            WorldZones.activeSource
+        } catch (e: Exception) {
+            WorldZones.resetToFallback()
+            onFallback?.invoke(e)
+            WorldZones.activeSource
+        }
+    }
+}

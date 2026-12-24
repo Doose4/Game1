@@ -1,0 +1,816 @@
+package com.example.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CutCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Adjust
+import androidx.compose.material.icons.filled.Air
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Terrain
+import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.data.CampaignSave
+import com.example.game.ElementType
+import com.example.game.GameWorldFrame
+import com.example.game.SpellCatalog
+import com.example.game.SpellTier
+import com.example.game.Vec2
+import com.example.ui.theme.AirYellow
+import com.example.ui.theme.BurnishedGold
+import com.example.ui.theme.CooldownDisabledBorder
+import com.example.ui.theme.CooldownDisabledGray
+import com.example.ui.theme.CrimsonDanger
+import com.example.ui.theme.EarthGreen
+import com.example.ui.theme.EmeraldVital
+import com.example.ui.theme.MutedSteel
+import com.example.ui.theme.NeutralGrayReadyBorder
+import com.example.ui.theme.ObsidianElevated
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianVoid
+import com.example.ui.theme.ParchmentInk
+import com.example.ui.theme.SlateBorder
+import com.example.ui.theme.WaterBlue
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.hypot
+
+private data class ActiveFlickState(
+    val element: ElementType,
+    val tier: SpellTier
+)
+
+@Composable
+fun GameHud(
+    frame: GameWorldFrame,
+    save: CampaignSave,
+    textScaleFactor: Float = 1.0f,
+    onMoveInput: (Vec2) -> Unit,
+    onSelectElement: (ElementType) -> Unit,
+    onCastSpell: (ElementType, SpellTier) -> Unit,
+    onInteract: () -> Unit,
+    onOpenMenu: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var activeFlick by remember { mutableStateOf<ActiveFlickState?>(null) }
+    val labelSmallScaled = MaterialTheme.typography.labelSmall.copy(
+        fontSize = (11f * textScaleFactor).sp
+    )
+    val labelLargeScaled = MaterialTheme.typography.labelLarge.copy(
+        fontSize = (14f * textScaleFactor).sp
+    )
+    val bodyScaled = MaterialTheme.typography.bodyMedium.copy(
+        fontSize = (14f * textScaleFactor).sp
+    )
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            // TOP STATUS BAR
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top
+                ) {
+                    // Left: Vitality & Shards (Sigil lights moved cleanly to Havenreach Mirror Portal)
+                    Surface(
+                        shape = CutCornerShape(8.dp),
+                        color = ObsidianSurface.copy(alpha = 0.88f),
+                        border = BorderStroke(1.dp, SlateBorder)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "HP ${frame.playerHp}/${frame.playerMaxHp}",
+                                    style = labelSmallScaled,
+                                    color = ParchmentInk
+                                )
+                                if (frame.wardRemainingSec > 0f) {
+                                    Text(
+                                        text = "WARD",
+                                        style = labelSmallScaled,
+                                        color = EarthGreen
+                                    )
+                                }
+                                if (frame.hasteRemainingSec > 0f) {
+                                    Text(
+                                        text = "HASTE",
+                                        style = labelSmallScaled,
+                                        color = WaterBlue
+                                    )
+                                }
+                                if (frame.isPlayerInStagnation) {
+                                    Text(
+                                        text = "STAGNANT",
+                                        style = labelSmallScaled,
+                                        color = AirYellow
+                                    )
+                                }
+                            }
+
+                            // Sharp HP Bar
+                            Box(
+                                modifier = Modifier
+                                    .width(146.dp)
+                                    .height(7.dp)
+                                    .background(ObsidianVoid)
+                            ) {
+                                val hpFrac = (frame.playerHp.toFloat() / frame.playerMaxHp.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .fillMaxWidth(hpFrac)
+                                        .background(if (hpFrac > 0.35f) EmeraldVital else CrimsonDanger)
+                                )
+                            }
+
+                            // Shards counter
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = BurnishedGold,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "${save.aetherShards} Shards",
+                                    style = labelSmallScaled,
+                                    color = BurnishedGold
+                                )
+                            }
+                        }
+                    }
+
+                    // Right: Zone Plaque + Single Menu Button
+                    Row(
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = CutCornerShape(8.dp),
+                            color = ObsidianSurface.copy(alpha = 0.88f),
+                            border = BorderStroke(1.dp, frame.zone.particleColor.copy(alpha = 0.7f))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                horizontalAlignment = Alignment.End
+                            ) {
+                                Text(
+                                    text = frame.zone.title,
+                                    style = labelLargeScaled,
+                                    color = ParchmentInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${frame.zone.virtueTheme} · ${frame.zone.difficultyLabel}",
+                                    style = labelSmallScaled,
+                                    color = frame.zone.particleColor,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        HudIconAction(
+                            icon = Icons.Filled.Menu,
+                            contentDescription = stringResource(R.string.cd_menu_button),
+                            tint = BurnishedGold,
+                            tag = "menu_button",
+                            onClick = onOpenMenu
+                        )
+                    }
+                }
+
+                // Center Zone/Lore Banner
+                AnimatedVisibility(
+                    visible = frame.activeBanner != null && !frame.isDefeatOverlayActive,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    Surface(
+                        shape = CutCornerShape(6.dp),
+                        color = ObsidianVoid.copy(alpha = 0.88f),
+                        border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.6f))
+                    ) {
+                        Text(
+                            text = frame.activeBanner ?: "",
+                            style = bodyScaled,
+                            color = ParchmentInk,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+
+            // CONTEXTUAL INTERACT BUTTON (Bottom-Center, clear of Joystick & Compass)
+            val nearby = frame.nearbyInteractable
+            if (nearby != null && !frame.isDefeatOverlayActive) {
+                Button(
+                    onClick = onInteract,
+                    shape = CutCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = nearby.accentColor,
+                        contentColor = ObsidianVoid
+                    ),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 188.dp)
+                        .height(48.dp)
+                        .testTag("interact_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.TouchApp,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = nearby.label,
+                        style = labelLargeScaled
+                    )
+                }
+            }
+
+            // BOTTOM CONTROLS: Left Responsive Joystick + Right Japanese Flick Spell Compass
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom
+            ) {
+                VirtualJoystick(
+                    accentColor = frame.selectedElement.color,
+                    onVectorChanged = onMoveInput,
+                    modifier = Modifier.padding(start = 2.dp, bottom = 6.dp)
+                )
+
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val flick = activeFlick
+                    if (flick != null) {
+                        val spec = SpellCatalog.get(flick.element, flick.tier)
+                        val cdRem = frame.elementCooldowns[flick.element] ?: 0f
+                        val strongLocked = flick.tier == SpellTier.STRONG && flick.element !in frame.unlockedStrongElements
+                        val tierArrow = flick.tier.shortLabel
+                        val borderTint = if (strongLocked) {
+                            CooldownDisabledBorder
+                        } else if (flick.element == ElementType.NEUTRAL) {
+                            NeutralGrayReadyBorder
+                        } else {
+                            flick.element.color
+                        }
+                        Surface(
+                            shape = CutCornerShape(6.dp),
+                            color = ObsidianVoid.copy(alpha = 0.92f),
+                            border = BorderStroke(1.5.dp, borderTint)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "$tierArrow ${flick.tier.label.uppercase(Locale.US)}",
+                                    style = labelSmallScaled,
+                                    color = if (strongLocked) MutedSteel else borderTint,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = when {
+                                        strongLocked -> "Locked (Beat Stage 2)"
+                                        cdRem > 0f -> "${spec.name} (${String.format(Locale.US, "%.1fs", cdRem)})"
+                                        flick.element == ElementType.NEUTRAL -> "${spec.name} · Rk ${frame.neutralEvolutionRank}"
+                                        else -> spec.name
+                                    },
+                                    style = labelSmallScaled,
+                                    color = if (strongLocked) MutedSteel else ParchmentInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    } else {
+                        Surface(
+                            shape = CutCornerShape(4.dp),
+                            color = ObsidianSurface.copy(alpha = 0.78f),
+                            border = BorderStroke(1.dp, SlateBorder.copy(alpha = 0.8f))
+                        ) {
+                            Text(
+                                text = "TAP MID · ▲ FAR · ▼ CLOSE",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = (9f * textScaleFactor).sp
+                                ),
+                                color = MutedSteel,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+
+                    CompassSpellPad(
+                        frame = frame,
+                        activeFlick = activeFlick,
+                        textScaleFactor = textScaleFactor,
+                        onFlickChanged = { next ->
+                            activeFlick = next
+                            if (next != null) {
+                                onSelectElement(next.element)
+                            }
+                        },
+                        onCastSpell = onCastSpell
+                    )
+                }
+            }
+        }
+
+        // FULL-SCREEN DEFEAT OVERLAY (holds ~1.5s before Havenreach revival)
+        AnimatedVisibility(
+            visible = frame.isDefeatOverlayActive,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(ObsidianVoid.copy(alpha = 0.90f))
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                        }
+                    }
+                    .testTag("defeat_overlay"),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = CutCornerShape(14.dp),
+                    color = ObsidianSurface.copy(alpha = 0.95f),
+                    border = BorderStroke(2.dp, CrimsonDanger),
+                    modifier = Modifier.padding(28.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 28.dp, vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "DEFEATED",
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontSize = (28f * textScaleFactor).sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = CrimsonDanger,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "Your flame falters in the dark. Returning to Havenreach Hearth...",
+                            style = bodyScaled,
+                            color = ParchmentInk,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompassSpellPad(
+    frame: GameWorldFrame,
+    activeFlick: ActiveFlickState?,
+    textScaleFactor: Float,
+    onFlickChanged: (ActiveFlickState?) -> Unit,
+    onCastSpell: (ElementType, SpellTier) -> Unit
+) {
+    val keyWidth = 56.dp
+    val keyHeight = 52.dp
+    val gap = 5.dp
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(gap)
+    ) {
+        // NORTH = AIR (Yellow)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Spacer(modifier = Modifier.size(keyWidth, keyHeight))
+            CompassElementKey(
+                element = ElementType.AIR,
+                frame = frame,
+                activeFlick = activeFlick,
+                textScaleFactor = textScaleFactor,
+                onFlickChanged = onFlickChanged,
+                onCastSpell = onCastSpell,
+                modifier = Modifier.size(keyWidth, keyHeight)
+            )
+            Spacer(modifier = Modifier.size(keyWidth, keyHeight))
+        }
+
+        // WEST = FIRE (Red) | CENTER = NEUTRAL (Gray) | EAST = WATER (Blue)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CompassElementKey(
+                element = ElementType.FIRE,
+                frame = frame,
+                activeFlick = activeFlick,
+                textScaleFactor = textScaleFactor,
+                onFlickChanged = onFlickChanged,
+                onCastSpell = onCastSpell,
+                modifier = Modifier.size(keyWidth, keyHeight)
+            )
+            CompassElementKey(
+                element = ElementType.NEUTRAL,
+                frame = frame,
+                activeFlick = activeFlick,
+                textScaleFactor = textScaleFactor,
+                onFlickChanged = onFlickChanged,
+                onCastSpell = onCastSpell,
+                modifier = Modifier.size(keyWidth, keyHeight)
+            )
+            CompassElementKey(
+                element = ElementType.WATER,
+                frame = frame,
+                activeFlick = activeFlick,
+                textScaleFactor = textScaleFactor,
+                onFlickChanged = onFlickChanged,
+                onCastSpell = onCastSpell,
+                modifier = Modifier.size(keyWidth, keyHeight)
+            )
+        }
+
+        // SOUTH = EARTH (Green)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Spacer(modifier = Modifier.size(keyWidth, keyHeight))
+            CompassElementKey(
+                element = ElementType.EARTH,
+                frame = frame,
+                activeFlick = activeFlick,
+                textScaleFactor = textScaleFactor,
+                onFlickChanged = onFlickChanged,
+                onCastSpell = onCastSpell,
+                modifier = Modifier.size(keyWidth, keyHeight)
+            )
+            Spacer(modifier = Modifier.size(keyWidth, keyHeight))
+        }
+    }
+}
+
+@Composable
+private fun CompassElementKey(
+    element: ElementType,
+    frame: GameWorldFrame,
+    activeFlick: ActiveFlickState?,
+    textScaleFactor: Float,
+    onFlickChanged: (ActiveFlickState?) -> Unit,
+    onCastSpell: (ElementType, SpellTier) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val remainingCd = frame.elementCooldowns[element] ?: 0f
+    val totalCd = (frame.elementCooldownMax[element] ?: 1f).coerceAtLeast(0.01f)
+    val isCoolingDown = remainingCd > 0f
+    val isUsable = !isCoolingDown
+    val isActiveKey = activeFlick?.element == element
+    val strongUnlocked = element in frame.unlockedStrongElements
+
+    val fillFraction = if (isCoolingDown) {
+        (1f - (remainingCd / totalCd)).coerceIn(0f, 1f)
+    } else {
+        1f
+    }
+
+    val readyBorderColor = if (element == ElementType.NEUTRAL) {
+        NeutralGrayReadyBorder
+    } else {
+        element.color
+    }
+    val borderColor = when {
+        isActiveKey && isUsable -> ParchmentInk
+        isUsable -> readyBorderColor
+        else -> CooldownDisabledBorder
+    }
+
+    val thresholdPx = with(LocalDensity.current) { 22.dp.toPx() }
+    val currentUsable by rememberUpdatedState(isUsable)
+    val currentStrongUnlocked by rememberUpdatedState(strongUnlocked)
+    val currentOnCast by rememberUpdatedState(onCastSpell)
+    val currentOnFlickChanged by rememberUpdatedState(onFlickChanged)
+
+    val shape = CutCornerShape(9.dp)
+    Surface(
+        shape = shape,
+        color = CooldownDisabledGray,
+        border = BorderStroke(width = if (isUsable || isActiveKey) 2.dp else 1.5.dp, color = borderColor),
+        modifier = modifier
+            .clip(shape)
+            .testTag("element_flick_${element.name}")
+            .pointerInput(element) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val startY = down.position.y
+                    var resolvedTier = SpellTier.MEDIUM
+                    var released = false
+                    try {
+                        currentOnFlickChanged(ActiveFlickState(element, resolvedTier))
+                        while (!released) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            val dy = change.position.y - startY
+                            val nextTier = when {
+                                dy <= -thresholdPx -> SpellTier.STRONG
+                                dy >= thresholdPx -> SpellTier.FAST
+                                else -> SpellTier.MEDIUM
+                            }
+                            if (nextTier != resolvedTier) {
+                                resolvedTier = nextTier
+                                currentOnFlickChanged(ActiveFlickState(element, resolvedTier))
+                            }
+                            if (!change.pressed) {
+                                released = true
+                                change.consume()
+                            } else if (abs(dy) > 4f) {
+                                change.consume()
+                            }
+                        }
+                    } finally {
+                        currentOnFlickChanged(null)
+                    }
+
+                    if (released && currentUsable) {
+                        if (resolvedTier != SpellTier.STRONG || currentStrongUnlocked) {
+                            currentOnCast(element, resolvedTier)
+                        }
+                    }
+                }
+            }
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (fillFraction > 0f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .fillMaxHeight(fillFraction)
+                        .background(element.color)
+                )
+            }
+
+            val iconTint = when {
+                isUsable -> ObsidianVoid
+                fillFraction >= 0.6f -> ObsidianVoid.copy(alpha = 0.85f)
+                else -> MutedSteel
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 3.dp, vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = elementIcon(element),
+                    contentDescription = "${element.displayName} spell compass key",
+                    tint = iconTint,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.height(1.dp))
+                if (isCoolingDown) {
+                    Surface(
+                        shape = CutCornerShape(3.dp),
+                        color = ObsidianVoid.copy(alpha = 0.72f)
+                    ) {
+                        Text(
+                            text = String.format(Locale.US, "%.1f", remainingCd),
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = (9f * textScaleFactor).sp),
+                            color = ParchmentInk,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    }
+                } else {
+                    Text(
+                        text = if (isActiveKey && activeFlick != null) {
+                            when (activeFlick.tier) {
+                                SpellTier.STRONG -> if (strongUnlocked) "▲ FAR" else "▲ LOCK"
+                                SpellTier.MEDIUM -> "● MID"
+                                SpellTier.FAST -> "▼ CLS"
+                            }
+                        } else {
+                            element.shortCode
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = (9f * textScaleFactor).sp),
+                        color = iconTint,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun elementIcon(element: ElementType): ImageVector = when (element) {
+    ElementType.AIR -> Icons.Filled.Air
+    ElementType.FIRE -> Icons.Filled.LocalFireDepartment
+    ElementType.WATER -> Icons.Filled.WaterDrop
+    ElementType.EARTH -> Icons.Filled.Terrain
+    ElementType.NEUTRAL -> Icons.Filled.Adjust
+}
+
+@Composable
+private fun HudIconAction(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color,
+    tag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = CutCornerShape(6.dp),
+        color = ObsidianSurface.copy(alpha = 0.9f),
+        border = BorderStroke(1.dp, SlateBorder)
+    ) {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier
+                .size(48.dp)
+                .testTag(tag)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun VirtualJoystick(
+    accentColor: Color,
+    onVectorChanged: (Vec2) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var knobOffset by remember { mutableStateOf(Offset.Zero) }
+    val currentOnVectorChanged by rememberUpdatedState(onVectorChanged)
+
+    Box(
+        modifier = modifier
+            .size(128.dp)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val maxRadiusPx = (size.width * 0.40f).coerceAtLeast(24f)
+
+                    fun applyPointerPos(pos: Offset) {
+                        val delta = pos - center
+                        val dist = hypot(delta.x, delta.y)
+                        val clamped = if (dist > maxRadiusPx) delta * (maxRadiusPx / dist) else delta
+                        knobOffset = clamped
+
+                        val rawNorm = (dist / maxRadiusPx).coerceIn(0f, 1f)
+                        if (rawNorm < 0.12f || dist < 1f) {
+                            currentOnVectorChanged(Vec2.Zero)
+                        } else {
+                            val scaledMag = ((rawNorm - 0.12f) / 0.58f).coerceIn(0f, 1f)
+                            currentOnVectorChanged(Vec2((delta.x / dist) * scaledMag, (delta.y / dist) * scaledMag))
+                        }
+                    }
+
+                    try {
+                        down.consume()
+                        applyPointerPos(down.position)
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                break
+                            }
+                            change.consume()
+                            applyPointerPos(change.position)
+                        }
+                    } finally {
+                        knobOffset = Offset.Zero
+                        currentOnVectorChanged(Vec2.Zero)
+                    }
+                }
+            }
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val outerR = size.minDimension * 0.44f
+
+            drawCircle(
+                color = ObsidianSurface.copy(alpha = 0.65f),
+                radius = outerR,
+                center = center
+            )
+            drawCircle(
+                color = SlateBorder.copy(alpha = 0.85f),
+                radius = outerR,
+                center = center,
+                style = Stroke(width = 2.5f)
+            )
+
+            val nubCenter = center + knobOffset * 0.72f
+            val nubR = 20f
+            val nubPath = Path().apply {
+                moveTo(nubCenter.x, nubCenter.y - nubR)
+                lineTo(nubCenter.x + nubR, nubCenter.y)
+                lineTo(nubCenter.x, nubCenter.y + nubR)
+                lineTo(nubCenter.x - nubR, nubCenter.y)
+                close()
+            }
+            drawPath(path = nubPath, color = ObsidianElevated)
+            drawPath(path = nubPath, color = accentColor, style = Stroke(width = 2.5f))
+        }
+    }
+}
