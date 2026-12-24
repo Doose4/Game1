@@ -51,6 +51,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.R
 import com.example.billing.BillingCatalog
 import com.example.billing.BillingConnectionStatus
@@ -95,7 +96,9 @@ fun GameModalOverlay(
     onResetCampaign: () -> Unit,
     onDismiss: () -> Unit,
     zoneTitleFn: (String) -> String = { WorldZones.findById(it)?.title ?: it },
-    availableZones: List<ZoneDefinition> = WorldZones.allZones
+    availableZones: List<ZoneDefinition> = WorldZones.allZones,
+    selectedCombatPadPreset: CombatPadPreset = CombatPadPreset.LEGACY_CAMPAIGN,
+    onSelectCombatPadPreset: (CombatPadPreset) -> Unit = {}
 ) {
     BackHandler(onBack = onDismiss)
 
@@ -132,7 +135,9 @@ fun GameModalOverlay(
                 onResetCampaign = onResetCampaign,
                 onDismiss = onDismiss,
                 zoneTitleFn = zoneTitleFn,
-                availableZones = availableZones
+                availableZones = availableZones,
+                selectedCombatPadPreset = selectedCombatPadPreset,
+                onSelectCombatPadPreset = onSelectCombatPadPreset
             )
 
             GameModal.EpilogueVictory -> EpilogueVictoryCard(
@@ -227,7 +232,9 @@ private fun GameMenuCard(
     onResetCampaign: () -> Unit,
     onDismiss: () -> Unit,
     zoneTitleFn: (String) -> String = { WorldZones.findById(it)?.title ?: it },
-    availableZones: List<ZoneDefinition> = WorldZones.allZones
+    availableZones: List<ZoneDefinition> = WorldZones.allZones,
+    selectedCombatPadPreset: CombatPadPreset = CombatPadPreset.LEGACY_CAMPAIGN,
+    onSelectCombatPadPreset: (CombatPadPreset) -> Unit = {}
 ) {
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     var selectedElement by remember { mutableStateOf(ElementType.AIR) }
@@ -641,6 +648,16 @@ private fun GameMenuCard(
                         }
                     }
 
+                    if (BuildConfig.DEBUG) {
+                        item {
+                            CombatPadDevSelectorCard(
+                                selectedPreset = selectedCombatPadPreset,
+                                textScaleFactor = scale,
+                                onSelectPreset = onSelectCombatPadPreset
+                            )
+                        }
+                    }
+
                     item {
                         SupportBillingCard(
                             billingState = billingState,
@@ -665,6 +682,73 @@ private fun GameMenuCard(
                         ) {
                             Text("Begin Fresh Campaign", style = labelStyle)
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CombatPadDevSelectorCard(
+    selectedPreset: CombatPadPreset,
+    textScaleFactor: Float,
+    onSelectPreset: (CombatPadPreset) -> Unit
+) {
+    val titleStyle = MaterialTheme.typography.titleMedium.copy(fontSize = (16f * textScaleFactor).sp)
+    val bodyStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = (13f * textScaleFactor).sp)
+    val labelStyle = MaterialTheme.typography.labelLarge.copy(fontSize = (13f * textScaleFactor).sp)
+
+    Surface(
+        shape = CutCornerShape(8.dp),
+        color = ObsidianVoid,
+        border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("combat_pad_dev_selector")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "DEV: Combat Controls (In-Memory)",
+                style = titleStyle,
+                color = BurnishedGold
+            )
+            Text(
+                text = "Debug builds only. Switches temporary HUD loadout availability without altering progression, unlocks, cooldowns, or saves.",
+                style = bodyStyle,
+                color = MutedSteel
+            )
+            CombatPadPreset.entries.forEach { preset ->
+                val selected = preset == selectedPreset
+                OutlinedButton(
+                    onClick = { onSelectPreset(preset) },
+                    shape = CutCornerShape(6.dp),
+                    border = BorderStroke(1.5.dp, if (selected) BurnishedGold else SlateBorder),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (selected) BurnishedGold.copy(alpha = 0.2f) else Color.Transparent,
+                        contentColor = if (selected) BurnishedGold else ParchmentInk
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("combat_pad_preset_${preset.name.lowercase()}")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(preset.label, style = labelStyle)
+                        Text(
+                            text = preset.summary,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = (11f * textScaleFactor).sp
+                            ),
+                            color = if (selected) BurnishedGold else MutedSteel
+                        )
                     }
                 }
             }

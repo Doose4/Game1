@@ -54,11 +54,13 @@ import com.example.data.RoomCampaignRepository
 import com.example.data.UserSettingsStore
 import com.example.data.VeiledCompassDatabase
 import com.example.ui.CampaignLoadState
+import com.example.ui.CombatPadPreset
 import com.example.ui.GameHud
 import com.example.ui.GameModalOverlay
 import com.example.ui.GameViewModel
 import com.example.ui.TitleScreen
 import com.example.ui.WorldCanvas
+import com.example.ui.resolveSelectedElementForLoadout
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.CrimsonDanger
 import com.example.ui.theme.ObsidianSurface
@@ -152,6 +154,8 @@ private fun GameSessionScreen(defaultHeroName: String) {
     }
 
     var hasEnteredWorld by rememberSaveable { mutableStateOf(false) }
+    var combatPadPreset by remember { mutableStateOf(CombatPadPreset.LEGACY_CAMPAIGN) }
+    val activeCombatPadPreset = if (BuildConfig.DEBUG) combatPadPreset else CombatPadPreset.LEGACY_CAMPAIGN
 
     Box(
         modifier = Modifier
@@ -243,7 +247,8 @@ private fun GameSessionScreen(defaultHeroName: String) {
                             onSelectElement = viewModel::selectElement,
                             onCastSpell = viewModel::castSpell,
                             onInteract = viewModel::interactWithNearby,
-                            onOpenMenu = { viewModel.openMenu() }
+                            onOpenMenu = { viewModel.openMenu() },
+                            combatLoadout = activeCombatPadPreset.loadout
                         )
 
                         val modal = activeModal
@@ -266,7 +271,20 @@ private fun GameSessionScreen(defaultHeroName: String) {
                                 onResetCampaign = viewModel::resetCampaign,
                                 onDismiss = viewModel::dismissModal,
                                 zoneTitleFn = viewModel::zoneTitle,
-                                availableZones = viewModel.availableZones
+                                availableZones = viewModel.availableZones,
+                                selectedCombatPadPreset = activeCombatPadPreset,
+                                onSelectCombatPadPreset = { next ->
+                                    if (BuildConfig.DEBUG) {
+                                        combatPadPreset = next
+                                        val fallback = resolveSelectedElementForLoadout(
+                                            currentSelected = frame.selectedElement,
+                                            loadout = next.loadout
+                                        )
+                                        if (fallback != null) {
+                                            viewModel.selectElement(fallback)
+                                        }
+                                    }
+                                }
                             )
                         }
                     }

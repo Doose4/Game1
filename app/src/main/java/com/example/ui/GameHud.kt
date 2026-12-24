@@ -40,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +65,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.CampaignSave
+import com.example.game.CombatLoadout
+import com.example.game.CombatSlot
 import com.example.game.ElementType
 import com.example.game.GameWorldFrame
 import com.example.game.SpellCatalog
@@ -103,9 +106,13 @@ fun GameHud(
     onCastSpell: (ElementType, SpellTier) -> Unit,
     onInteract: () -> Unit,
     onOpenMenu: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    combatLoadout: CombatLoadout? = null
 ) {
     var activeFlick by remember { mutableStateOf<ActiveFlickState?>(null) }
+    LaunchedEffect(combatLoadout) {
+        activeFlick = null
+    }
     val labelSmallScaled = MaterialTheme.typography.labelSmall.copy(
         fontSize = (11f * textScaleFactor).sp
     )
@@ -323,7 +330,9 @@ fun GameHud(
                     horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    val flick = activeFlick
+                    val flick = activeFlick?.takeIf {
+                        combatLoadout == null || combatLoadout.isEquipped(it.element)
+                    }
                     if (flick != null) {
                         val spec = SpellCatalog.get(flick.element, flick.tier)
                         val cdRem = frame.elementCooldowns[flick.element] ?: 0f
@@ -383,18 +392,34 @@ fun GameHud(
                         }
                     }
 
-                    CompassSpellPad(
-                        frame = frame,
-                        activeFlick = activeFlick,
-                        textScaleFactor = textScaleFactor,
-                        onFlickChanged = { next ->
-                            activeFlick = next
-                            if (next != null) {
-                                onSelectElement(next.element)
-                            }
-                        },
-                        onCastSpell = onCastSpell
-                    )
+                    if (combatLoadout != null) {
+                        PyramidSpellPad(
+                            loadout = combatLoadout,
+                            frame = frame,
+                            activeFlick = activeFlick,
+                            textScaleFactor = textScaleFactor,
+                            onFlickChanged = { next ->
+                                activeFlick = next
+                                if (next != null) {
+                                    onSelectElement(next.element)
+                                }
+                            },
+                            onCastSpell = onCastSpell
+                        )
+                    } else {
+                        CompassSpellPad(
+                            frame = frame,
+                            activeFlick = activeFlick,
+                            textScaleFactor = textScaleFactor,
+                            onFlickChanged = { next ->
+                                activeFlick = next
+                                if (next != null) {
+                                    onSelectElement(next.element)
+                                }
+                            },
+                            onCastSpell = onCastSpell
+                        )
+                    }
                 }
             }
         }
@@ -541,6 +566,112 @@ private fun CompassSpellPad(
 }
 
 @Composable
+private fun PyramidSpellPad(
+    loadout: CombatLoadout,
+    frame: GameWorldFrame,
+    activeFlick: ActiveFlickState?,
+    textScaleFactor: Float,
+    onFlickChanged: (ActiveFlickState?) -> Unit,
+    onCastSpell: (ElementType, SpellTier) -> Unit
+) {
+    val keyWidth = 56.dp
+    val keyHeight = 52.dp
+    val gap = 5.dp
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(gap),
+        modifier = Modifier.testTag("pyramid_spell_pad")
+    ) {
+        // Row 1: _ | TOP | _
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Spacer(modifier = Modifier.size(keyWidth, keyHeight))
+            PyramidSlotCell(
+                slot = CombatSlot.TOP,
+                loadout = loadout,
+                frame = frame,
+                activeFlick = activeFlick,
+                textScaleFactor = textScaleFactor,
+                onFlickChanged = onFlickChanged,
+                onCastSpell = onCastSpell,
+                modifier = Modifier.size(keyWidth, keyHeight)
+            )
+            Spacer(modifier = Modifier.size(keyWidth, keyHeight))
+        }
+
+        // Row 2 (aligned with legacy bottom edge): LEFT | CENTER | RIGHT
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PyramidSlotCell(
+                slot = CombatSlot.LEFT,
+                loadout = loadout,
+                frame = frame,
+                activeFlick = activeFlick,
+                textScaleFactor = textScaleFactor,
+                onFlickChanged = onFlickChanged,
+                onCastSpell = onCastSpell,
+                modifier = Modifier.size(keyWidth, keyHeight)
+            )
+            PyramidSlotCell(
+                slot = CombatSlot.CENTER,
+                loadout = loadout,
+                frame = frame,
+                activeFlick = activeFlick,
+                textScaleFactor = textScaleFactor,
+                onFlickChanged = onFlickChanged,
+                onCastSpell = onCastSpell,
+                modifier = Modifier.size(keyWidth, keyHeight)
+            )
+            PyramidSlotCell(
+                slot = CombatSlot.RIGHT,
+                loadout = loadout,
+                frame = frame,
+                activeFlick = activeFlick,
+                textScaleFactor = textScaleFactor,
+                onFlickChanged = onFlickChanged,
+                onCastSpell = onCastSpell,
+                modifier = Modifier.size(keyWidth, keyHeight)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PyramidSlotCell(
+    slot: CombatSlot,
+    loadout: CombatLoadout,
+    frame: GameWorldFrame,
+    activeFlick: ActiveFlickState?,
+    textScaleFactor: Float,
+    onFlickChanged: (ActiveFlickState?) -> Unit,
+    onCastSpell: (ElementType, SpellTier) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val element = if (loadout.isSlotUnlocked(slot)) loadout.equippedIn(slot) else null
+    if (element == null) {
+        Spacer(modifier = modifier.testTag("combat_slot_${slot.name}_empty"))
+    } else {
+        Box(modifier = modifier.testTag("combat_slot_${slot.name}")) {
+            CompassElementKey(
+                element = element,
+                frame = frame,
+                activeFlick = activeFlick,
+                textScaleFactor = textScaleFactor,
+                onFlickChanged = onFlickChanged,
+                onCastSpell = onCastSpell,
+                modifier = Modifier.fillMaxSize(),
+                gestureKey = slot to element
+            )
+        }
+    }
+}
+
+@Composable
 private fun CompassElementKey(
     element: ElementType,
     frame: GameWorldFrame,
@@ -548,7 +679,8 @@ private fun CompassElementKey(
     textScaleFactor: Float,
     onFlickChanged: (ActiveFlickState?) -> Unit,
     onCastSpell: (ElementType, SpellTier) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    gestureKey: Any = element
 ) {
     val remainingCd = frame.elementCooldowns[element] ?: 0f
     val totalCd = (frame.elementCooldownMax[element] ?: 1f).coerceAtLeast(0.01f)
@@ -588,7 +720,7 @@ private fun CompassElementKey(
         modifier = modifier
             .clip(shape)
             .testTag("element_flick_${element.name}")
-            .pointerInput(element) {
+            .pointerInput(gestureKey) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val startY = down.position.y
