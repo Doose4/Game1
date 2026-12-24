@@ -91,6 +91,8 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.hypot
 
+private val PyramidBottomClearance = 54.dp
+
 private data class ActiveFlickState(
     val element: ElementType,
     val tier: SpellTier
@@ -328,7 +330,12 @@ fun GameHud(
 
                 Column(
                     horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = if (combatLoadout != null) {
+                        Modifier.padding(bottom = PyramidBottomClearance)
+                    } else {
+                        Modifier
+                    }
                 ) {
                     val flick = activeFlick?.takeIf {
                         combatLoadout == null || combatLoadout.isEquipped(it.element)

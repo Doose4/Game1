@@ -1,5 +1,10 @@
 package com.example.ui
 
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
+import android.graphics.Matrix
+import android.graphics.Shader
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,18 +17,27 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
+import com.example.R
 import com.example.game.ElementType
 import com.example.game.EnemyAiPhase
 import com.example.game.EnemyEntity
@@ -50,10 +64,156 @@ import com.example.ui.theme.WaterBlue
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.min
 import kotlin.math.sin
 
 private const val OBLIQUE_Y_SCALE = 0.78f
+
+// Development-only override for Gate A4.1 temporary Earth floor texture experiment (SOUTH_2 only).
+internal const val ENABLE_TEMP_EARTH_FLOOR_TEXTURE_EXPERIMENT = true
+internal const val TEMP_EARTH_FLOOR_TILE_WORLD_SIZE = 140f
+internal const val TEMP_EARTH_FLOOR_ZONE_ID = "SOUTH_2"
+
+internal fun shouldUseTempEarthFloorTexture(
+    zoneId: String,
+    isDebugBuild: Boolean = BuildConfig.DEBUG,
+    experimentEnabled: Boolean = ENABLE_TEMP_EARTH_FLOOR_TEXTURE_EXPERIMENT
+): Boolean = isDebugBuild && experimentEnabled && zoneId == TEMP_EARTH_FLOOR_ZONE_ID
+
+internal data class WorldFloorTextureTransform(
+    val bitmapWidthPx: Int,
+    val bitmapHeightPx: Int,
+    val tileWorldWidth: Float = TEMP_EARTH_FLOOR_TILE_WORLD_SIZE,
+    val tileWorldHeight: Float = TEMP_EARTH_FLOOR_TILE_WORLD_SIZE,
+    val originWorldX: Float = 0f,
+    val originWorldY: Float = 0f
+) {
+    init {
+        require(bitmapWidthPx > 0 && bitmapHeightPx > 0) { "Bitmap dimensions must be positive." }
+        require(tileWorldWidth > 0f && tileWorldHeight > 0f) { "Tile world dimensions must be positive." }
+    }
+
+    val matrixScaleX: Float get() = tileWorldWidth / bitmapWidthPx.toFloat()
+    val matrixScaleY: Float get() = tileWorldHeight / bitmapHeightPx.toFloat()
+
+    /**
+     * Maps a world-space coordinate into repeating normalized texture space [0, 1).
+     * Anchored to (originWorldX, originWorldY) so camera movement and rectangle
+     * boundaries never reset or swim the pattern.
+     */
+    fun sampleNormalizedUv(worldX: Float, worldY: Float): Pair<Float, Float> {
+        val rawU = (worldX - originWorldX) / tileWorldWidth
+        val rawV = (worldY - originWorldY) / tileWorldHeight
+        return (rawU - floor(rawU)) to (rawV - floor(rawV))
+    }
+
+    fun toShaderMatrix(): Matrix = Matrix().apply {
+        setScale(matrixScaleX, matrixScaleY)
+        postTranslate(originWorldX, originWorldY)
+    }
+}
+
+internal fun createTempEarthFloorBrush(context: Context): ShaderBrush? {
+    val options = BitmapFactory.Options().apply {
+        inScaled = false
+    }
+    val bitmap = BitmapFactory.decodeResource(
+        context.resources,
+        R.drawable.tmp_earth_floor_flagstone_01,
+        options
+    ) ?: return null
+    if (bitmap.width <= 0 || bitmap.height <= 0) return null
+
+    val transform = WorldFloorTextureTransform(
+        bitmapWidthPx = bitmap.width,
+        bitmapHeightPx = bitmap.height,
+        tileWorldWidth = TEMP_EARTH_FLOOR_TILE_WORLD_SIZE,
+        tileWorldHeight = TEMP_EARTH_FLOOR_TILE_WORLD_SIZE
+    )
+    val shader = BitmapShader(
+        bitmap,
+        Shader.TileMode.REPEAT,
+        Shader.TileMode.REPEAT
+    ).apply {
+        setLocalMatrix(transform.toShaderMatrix())
+    }
+    return ShaderBrush(shader)
+}
+
+// Development-only override for Gate A4.2 temporary Earth boulder obstacle experiment (SOUTH_2 left pillar only).
+internal const val ENABLE_TEMP_EARTH_BOULDER_EXPERIMENT = true
+internal const val TEMP_EARTH_BOULDER_ZONE_ID = "SOUTH_2"
+internal const val TEMP_EARTH_BOULDER_TARGET_X = 250f
+internal const val TEMP_EARTH_BOULDER_TARGET_Y = 630f
+internal const val TEMP_EARTH_BOULDER_VISIBLE_WIDTH_PX = 238f
+internal const val TEMP_EARTH_BOULDER_ANCHOR_X_PX = 128f
+internal const val TEMP_EARTH_BOULDER_ANCHOR_Y_PX = 206f
+
+internal data class BoulderSpritePlacement(
+    val anchorX: Float,
+    val anchorY: Float,
+    val spriteScale: Float,
+    val drawLeft: Float,
+    val drawTop: Float,
+    val drawWidth: Float,
+    val drawHeight: Float
+)
+
+internal fun shouldUseTempEarthBoulderInZone(
+    zoneId: String,
+    isDebugBuild: Boolean = BuildConfig.DEBUG,
+    experimentEnabled: Boolean = ENABLE_TEMP_EARTH_BOULDER_EXPERIMENT
+): Boolean = isDebugBuild && experimentEnabled && zoneId == TEMP_EARTH_BOULDER_ZONE_ID
+
+internal fun shouldUseTempEarthBoulderForObstacle(
+    zoneId: String,
+    obs: ObstacleRect,
+    isDebugBuild: Boolean = BuildConfig.DEBUG,
+    experimentEnabled: Boolean = ENABLE_TEMP_EARTH_BOULDER_EXPERIMENT
+): Boolean =
+    shouldUseTempEarthBoulderInZone(zoneId, isDebugBuild, experimentEnabled) &&
+        obs.kind == ObstacleKind.STONE_PILLAR &&
+        obs.x == TEMP_EARTH_BOULDER_TARGET_X &&
+        obs.y == TEMP_EARTH_BOULDER_TARGET_Y
+
+internal fun computeTempEarthBoulderPlacement(
+    obs: ObstacleRect,
+    bitmapWidthPx: Int,
+    bitmapHeightPx: Int,
+    obliqueYScale: Float = OBLIQUE_Y_SCALE
+): BoulderSpritePlacement {
+    require(bitmapWidthPx > 0 && bitmapHeightPx > 0) { "Bitmap dimensions must be positive." }
+    val anchorX = obs.x + obs.width / 2f
+    val anchorY = (obs.y + obs.height) * obliqueYScale
+    val spriteScale = obs.width / TEMP_EARTH_BOULDER_VISIBLE_WIDTH_PX
+    val drawLeft = anchorX - TEMP_EARTH_BOULDER_ANCHOR_X_PX * spriteScale
+    val drawTop = anchorY - TEMP_EARTH_BOULDER_ANCHOR_Y_PX * spriteScale
+    val drawWidth = bitmapWidthPx * spriteScale
+    val drawHeight = bitmapHeightPx * spriteScale
+    return BoulderSpritePlacement(
+        anchorX = anchorX,
+        anchorY = anchorY,
+        spriteScale = spriteScale,
+        drawLeft = drawLeft,
+        drawTop = drawTop,
+        drawWidth = drawWidth,
+        drawHeight = drawHeight
+    )
+}
+
+internal fun loadTempEarthBoulderBitmap(context: Context): ImageBitmap? {
+    val options = BitmapFactory.Options().apply {
+        inScaled = false
+    }
+    val bitmap = BitmapFactory.decodeResource(
+        context.resources,
+        R.drawable.tmp_earth_prop_boulder_01,
+        options
+    ) ?: return null
+    if (bitmap.width <= 0 || bitmap.height <= 0) return null
+    return bitmap.asImageBitmap()
+}
 
 private fun computeCameraZoom(minDimension: Float): Float =
     (minDimension / 485f).coerceIn(1.60f, 2.25f)
@@ -88,6 +248,15 @@ fun WorldCanvas(
 
     val latestPlayerPos by rememberUpdatedState(frame.playerPos)
     val latestOnTapWorld by rememberUpdatedState(onTapWorld)
+    val context = LocalContext.current
+    val useTempEarthFloor = shouldUseTempEarthFloorTexture(frame.zone.id)
+    val tempEarthFloorBrush = remember(context, useTempEarthFloor) {
+        if (useTempEarthFloor) createTempEarthFloorBrush(context) else null
+    }
+    val useTempEarthBoulder = shouldUseTempEarthBoulderInZone(frame.zone.id)
+    val tempEarthBoulderBitmap = remember(context, useTempEarthBoulder) {
+        if (useTempEarthBoulder) loadTempEarthBoulderBitmap(context) else null
+    }
 
     Canvas(
         modifier = modifier
@@ -150,7 +319,7 @@ fun WorldCanvas(
                 )
             }
 
-            // 1b. Interior shaped floor
+            // 1b. Interior shaped floor (solid fallback always rendered first)
             rects.forEach { r ->
                 drawRect(
                     color = frame.zone.groundBaseColorArgb.toComposeColor(),
@@ -159,28 +328,40 @@ fun WorldCanvas(
                 )
             }
 
-            // 1c. Stone tile grid across walkable floor
-            val tileStep = 70f
-            rects.forEach { r ->
-                var gx = ((r.x / tileStep).toInt() + 1) * tileStep
-                while (gx < r.x + r.width) {
-                    drawLine(
-                        color = frame.zone.groundAccentColorArgb.toComposeColor().copy(alpha = 0.42f),
-                        start = Offset(gx, r.y),
-                        end = Offset(gx, r.y + r.height),
-                        strokeWidth = 1.4f
+            if (tempEarthFloorBrush != null) {
+                // 1c (dev experiment). Repeating world-space overhead flagstone texture.
+                // Layer 1's withTransform already applies OBLIQUE_Y_SCALE = 0.78f once.
+                rects.forEach { r ->
+                    drawRect(
+                        brush = tempEarthFloorBrush,
+                        topLeft = Offset(r.x, r.y),
+                        size = Size(r.width, r.height)
                     )
-                    gx += tileStep
                 }
-                var gy = ((r.y / tileStep).toInt() + 1) * tileStep
-                while (gy < r.y + r.height) {
-                    drawLine(
-                        color = frame.zone.groundAccentColorArgb.toComposeColor().copy(alpha = 0.42f),
-                        start = Offset(r.x, gy),
-                        end = Offset(r.x + r.width, gy),
-                        strokeWidth = 1.4f
-                    )
-                    gy += tileStep
+            } else {
+                // 1c. Stone tile grid across walkable floor
+                val tileStep = 70f
+                rects.forEach { r ->
+                    var gx = ((r.x / tileStep).toInt() + 1) * tileStep
+                    while (gx < r.x + r.width) {
+                        drawLine(
+                            color = frame.zone.groundAccentColorArgb.toComposeColor().copy(alpha = 0.42f),
+                            start = Offset(gx, r.y),
+                            end = Offset(gx, r.y + r.height),
+                            strokeWidth = 1.4f
+                        )
+                        gx += tileStep
+                    }
+                    var gy = ((r.y / tileStep).toInt() + 1) * tileStep
+                    while (gy < r.y + r.height) {
+                        drawLine(
+                            color = frame.zone.groundAccentColorArgb.toComposeColor().copy(alpha = 0.42f),
+                            start = Offset(r.x, gy),
+                            end = Offset(r.x + r.width, gy),
+                            strokeWidth = 1.4f
+                        )
+                        gy += tileStep
+                    }
                 }
             }
 
@@ -273,8 +454,20 @@ fun WorldCanvas(
             // Obstacles sorted by their front base edge
             frame.zone.obstacles.forEach { obs ->
                 val bottomY = (obs.y + obs.height) * OBLIQUE_Y_SCALE
+                val boulderBitmap = if (
+                    tempEarthBoulderBitmap != null &&
+                    shouldUseTempEarthBoulderForObstacle(frame.zone.id, obs)
+                ) {
+                    tempEarthBoulderBitmap
+                } else {
+                    null
+                }
                 depthSprites += DepthSprite(bottomY) {
-                    drawObstacleOblique(obs, frame.zone.groundAccentColorArgb.toComposeColor())
+                    if (boulderBitmap != null) {
+                        drawTempEarthBoulderOblique(obs, boulderBitmap)
+                    } else {
+                        drawObstacleOblique(obs, frame.zone.groundAccentColorArgb.toComposeColor())
+                    }
                 }
             }
 
@@ -774,6 +967,44 @@ private fun DrawScope.drawEnemyOblique(enemy: EnemyEntity, anchor: Offset) {
         topLeft = barTopLeft,
         size = Size(barW * ratio, barH)
     )
+}
+
+private fun DrawScope.drawTempEarthBoulderOblique(
+    obs: ObstacleRect,
+    boulderBitmap: ImageBitmap
+) {
+    val placement = computeTempEarthBoulderPlacement(
+        obs = obs,
+        bitmapWidthPx = boulderBitmap.width,
+        bitmapHeightPx = boulderBitmap.height
+    )
+
+    // Soft elliptical ground contact shadow instead of a rectangular pillar shadow
+    val shadowW = obs.width * 0.90f
+    val shadowH = obs.height * 0.26f
+    drawOval(
+        color = Color.Black.copy(alpha = 0.36f),
+        topLeft = Offset(
+            x = placement.anchorX - shadowW / 2f,
+            y = placement.anchorY - shadowH * 0.58f
+        ),
+        size = Size(shadowW, shadowH)
+    )
+
+    // Uniform scale anchored at the boulder's front-contact point; no ground foreshortening on the sprite.
+    withTransform({
+        translate(left = placement.drawLeft, top = placement.drawTop)
+        scale(scaleX = placement.spriteScale, scaleY = placement.spriteScale, pivot = Offset.Zero)
+    }) {
+        drawImage(
+            image = boulderBitmap,
+            srcOffset = IntOffset.Zero,
+            srcSize = IntSize(boulderBitmap.width, boulderBitmap.height),
+            dstOffset = IntOffset.Zero,
+            dstSize = IntSize(boulderBitmap.width, boulderBitmap.height),
+            filterQuality = FilterQuality.Low
+        )
+    }
 }
 
 private fun DrawScope.drawObstacleOblique(obs: ObstacleRect, accent: Color) {

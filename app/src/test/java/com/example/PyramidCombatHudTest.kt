@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasScrollAction
@@ -92,7 +93,9 @@ class PyramidCombatHudTest {
     @Test
     fun openingFirstSecondThirdUnlocks_renderExpectedSlotsAndKeepPositionsFixed() {
         var preset by mutableStateOf(CombatPadPreset.LEGACY_CAMPAIGN)
+        var clearancePx = 0f
         composeRule.setContent {
+            clearancePx = 54f * LocalDensity.current.density
             VeiledCompassTheme {
                 GameHud(
                     frame = baseFrame(),
@@ -110,6 +113,7 @@ class PyramidCombatHudTest {
 
         // Capture legacy bottom edge (EARTH is the bottom row key of CompassSpellPad)
         val legacyBottomY = boundsOf("element_flick_EARTH").bottom
+        val expectedPyramidBottomY = legacyBottomY - clearancePx
 
         // Opening: NEUTRAL only in CENTER
         preset = CombatPadPreset.OPENING
@@ -124,7 +128,7 @@ class PyramidCombatHudTest {
             composeRule.onNodeWithTag("element_flick_${absent.name}").assertDoesNotExist()
         }
         val centerOpeningBounds = boundsOf("combat_slot_CENTER")
-        assertEquals(legacyBottomY, centerOpeningBounds.bottom, 1f)
+        assertEquals(expectedPyramidBottomY, centerOpeningBounds.bottom, 1f)
 
         // First unlock: LEFT = EARTH, CENTER = NEUTRAL
         preset = CombatPadPreset.FIRST_UNLOCK
@@ -137,7 +141,7 @@ class PyramidCombatHudTest {
         composeRule.onNodeWithTag("combat_slot_TOP_empty").assertExists()
         val leftFirstBounds = boundsOf("combat_slot_LEFT")
         assertEquals(centerOpeningBounds, boundsOf("combat_slot_CENTER"))
-        assertEquals(legacyBottomY, leftFirstBounds.bottom, 1f)
+        assertEquals(expectedPyramidBottomY, leftFirstBounds.bottom, 1f)
 
         // Second unlock: LEFT = EARTH, CENTER = NEUTRAL, RIGHT = WATER
         preset = CombatPadPreset.SECOND_UNLOCK
@@ -150,7 +154,7 @@ class PyramidCombatHudTest {
         val rightSecondBounds = boundsOf("combat_slot_RIGHT")
         assertEquals(centerOpeningBounds, boundsOf("combat_slot_CENTER"))
         assertEquals(leftFirstBounds, boundsOf("combat_slot_LEFT"))
-        assertEquals(legacyBottomY, rightSecondBounds.bottom, 1f)
+        assertEquals(expectedPyramidBottomY, rightSecondBounds.bottom, 1f)
 
         // Third unlock: TOP = FIRE, LEFT = EARTH, CENTER = NEUTRAL, RIGHT = WATER
         preset = CombatPadPreset.THIRD_UNLOCK
@@ -163,6 +167,51 @@ class PyramidCombatHudTest {
         val topBounds = boundsOf("combat_slot_TOP")
         assertTrue(topBounds.bottom < centerOpeningBounds.top)
         assertEquals(centerOpeningBounds.left, topBounds.left, 1f)
+    }
+
+    @Test
+    fun pyramidBottomClearance_raisesAllPresetsAndHintWithoutMovingLegacy() {
+        var preset by mutableStateOf(CombatPadPreset.LEGACY_CAMPAIGN)
+        var clearancePx = 0f
+        var deltaDownPx = 0f
+        composeRule.setContent {
+            val density = LocalDensity.current.density
+            clearancePx = 54f * density
+            deltaDownPx = 3f * density
+            VeiledCompassTheme {
+                GameHud(
+                    frame = baseFrame(),
+                    save = CampaignSave(),
+                    onMoveInput = {},
+                    onSelectElement = {},
+                    onCastSpell = { _, _ -> },
+                    onInteract = {},
+                    onOpenMenu = {},
+                    combatLoadout = preset.loadout
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val legacyBottomY = boundsOf("element_flick_EARTH").bottom
+        val legacyTopY = boundsOf("element_flick_AIR").top
+        val legacyHintBounds = composeRule.onNodeWithText("TAP MID · ▲ FAR · ▼ CLOSE").fetchSemanticsNode().boundsInRoot
+        val expectedBottomY = legacyBottomY - clearancePx
+
+        val pyramidPresets = CombatPadPreset.entries.filter { it.loadout != null }
+        for (p in pyramidPresets) {
+            preset = p
+            composeRule.waitForIdle()
+            val centerBounds = boundsOf("combat_slot_CENTER")
+            val padBounds = boundsOf("pyramid_spell_pad")
+            val hintBounds = composeRule.onNodeWithText("TAP MID · ▲ FAR · ▼ CLOSE").fetchSemanticsNode().boundsInRoot
+
+            assertEquals("${p.name} center bottom", expectedBottomY, centerBounds.bottom, 1f)
+            assertEquals("${p.name} pad bottom", expectedBottomY, padBounds.bottom, 1f)
+            assertEquals("${p.name} top sits 3.dp below legacy AIR top", legacyTopY + deltaDownPx, padBounds.top, 1f)
+            assertEquals("${p.name} hint stays above pad", legacyHintBounds.bottom + deltaDownPx, hintBounds.bottom, 1f)
+            assertTrue("${p.name} hint clears pad top", hintBounds.bottom < padBounds.top)
+        }
     }
 
     @Test
