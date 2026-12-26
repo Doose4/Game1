@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -63,6 +64,7 @@ import com.example.game.ElementType
 import com.example.game.EnemyCatalog
 import com.example.game.SpellCatalog
 import com.example.game.SpellTier
+import com.example.game.TrainingEncounter
 import com.example.game.WorldZones
 import com.example.game.ZoneDefinition
 import com.example.game.ZoneId
@@ -98,7 +100,9 @@ fun GameModalOverlay(
     zoneTitleFn: (String) -> String = { WorldZones.findById(it)?.title ?: it },
     availableZones: List<ZoneDefinition> = WorldZones.allZones,
     selectedCombatPadPreset: CombatPadPreset = CombatPadPreset.LEGACY_CAMPAIGN,
-    onSelectCombatPadPreset: (CombatPadPreset) -> Unit = {}
+    onSelectCombatPadPreset: (CombatPadPreset) -> Unit = {},
+    activeTrainingEncounter: TrainingEncounter = TrainingEncounter.TRAINING_TARGET,
+    onSelectTrainingEncounter: (TrainingEncounter) -> Unit = {}
 ) {
     BackHandler(onBack = onDismiss)
 
@@ -148,6 +152,13 @@ fun GameModalOverlay(
                 onRefreshBilling = onRefreshBilling,
                 onContinueExploring = onDismiss,
                 onResetCampaign = onResetCampaign
+            )
+
+            GameModal.TrainingEncounterSelector -> TrainingEncounterSelectorCard(
+                selectedEncounter = activeTrainingEncounter,
+                textScaleFactor = textScaleFactor,
+                onSelectEncounter = onSelectTrainingEncounter,
+                onCancel = onDismiss
             )
         }
     }
@@ -1036,3 +1047,120 @@ internal fun buildOrderedCompassZones(availableZones: List<ZoneDefinition>): Lis
         .map { (_, zone) -> zone.id to resolveCompassDescription(zone) }
 }
 
+@Composable
+private fun TrainingEncounterSelectorCard(
+    selectedEncounter: TrainingEncounter,
+    textScaleFactor: Float,
+    onSelectEncounter: (TrainingEncounter) -> Unit,
+    onCancel: () -> Unit
+) {
+    Surface(
+        shape = CutCornerShape(14.dp),
+        color = ObsidianSurface,
+        border = BorderStroke(1.5.dp, BurnishedGold.copy(alpha = 0.75f)),
+        modifier = Modifier
+            .widthIn(max = 420.dp)
+            .fillMaxWidth()
+            .testTag("training_encounter_modal")
+    ) {
+        Column(
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Training Encounters",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = (18f * textScaleFactor).sp
+                    ),
+                    color = BurnishedGold
+                )
+                IconButton(
+                    onClick = onCancel,
+                    modifier = Modifier.testTag("training_encounter_close")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Cancel encounter selection",
+                        tint = ParchmentInk
+                    )
+                }
+            }
+
+            TrainingEncounter.entries.forEach { encounter ->
+                val isSelected = encounter == selectedEncounter
+                Surface(
+                    shape = CutCornerShape(8.dp),
+                    color = if (isSelected) ObsidianElevated else ObsidianVoid.copy(alpha = 0.6f),
+                    border = BorderStroke(
+                        width = if (isSelected) 1.5.dp else 1.dp,
+                        color = if (isSelected) BurnishedGold else SlateBorder
+                    ),
+                    onClick = { onSelectEncounter(encounter) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("training_encounter_${encounter.name}")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = encounter.displayName,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontSize = (14f * textScaleFactor).sp
+                                ),
+                                color = if (isSelected) BurnishedGold else ParchmentInk
+                            )
+                            Text(
+                                text = encounter.subtitle,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = (11f * textScaleFactor).sp
+                                ),
+                                color = MutedSteel
+                            )
+                        }
+                        if (isSelected) {
+                            Text(
+                                text = "Active",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = (10f * textScaleFactor).sp
+                                ),
+                                color = BurnishedGold
+                            )
+                        }
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = onCancel,
+                border = BorderStroke(1.dp, SlateBorder),
+                shape = CutCornerShape(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("training_encounter_cancel")
+            ) {
+                Text(
+                    text = "Cancel",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = (13f * textScaleFactor).sp
+                    ),
+                    color = ParchmentInk
+                )
+            }
+        }
+    }
+}

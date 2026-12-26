@@ -9,6 +9,7 @@ import com.example.data.CampaignSave
 import com.example.data.HudTextScale
 import com.example.data.UserSettings
 import com.example.data.UserSettingsStore
+import com.example.game.DebugTrainingRoom
 import com.example.game.DialogueCatalog
 import com.example.game.DialogueRegistry
 import com.example.game.ElementType
@@ -18,11 +19,13 @@ import com.example.game.GameWorldFrame
 import com.example.game.InteractableNode
 import com.example.game.InteractableType
 import com.example.game.SpellTier
+import com.example.game.TrainingEncounter
 import com.example.game.Vec2
 import com.example.game.WorldZones
 import com.example.game.ZoneDefinition
 import com.example.game.ZoneId
 import com.example.game.ZoneRegistry
+import com.example.game.combat.NeutralAbility
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -45,6 +48,7 @@ sealed interface GameModal {
     data class Dialogue(val title: String, val body: String, val accentHex: Long? = null) : GameModal
     data class Menu(val initialTab: MenuTab = MenuTab.COMPASS) : GameModal
     data object EpilogueVictory : GameModal
+    data object TrainingEncounterSelector : GameModal
 }
 
 sealed interface CampaignLoadState {
@@ -89,6 +93,7 @@ class GameViewModel(
     private var engine: GameEngine? = null
     private var latestSave: CampaignSave? = null
     private var pendingShardsBuffer: Int = 0
+    private var debugTrainingRoomEnabled: Boolean = false
     private var statusDismissJob: Job? = null
     private val saveMutex = Mutex()
 
@@ -131,7 +136,11 @@ class GameViewModel(
         _loadState.value = CampaignLoadState.Ready(incoming)
         val currentEngine = engine
         if (currentEngine == null) {
-            val created = GameEngine(incoming, zoneRegistry = zoneRegistry).apply {
+            val created = GameEngine(
+                initialSave = incoming,
+                zoneRegistry = zoneRegistry,
+                initialDebugTrainingRoomEnabled = debugTrainingRoomEnabled
+            ).apply {
                 setKitingAutoAim(_userSettings.value.kitingAutoAim)
             }
             engine = created
@@ -180,6 +189,7 @@ class GameViewModel(
                 }
 
                 is EngineEvent.ZoneChanged -> {
+                    if (event.newZone == DebugTrainingRoom.ZONE_ID) return@forEach
                     val save = latestSave ?: return@forEach
                     val flushed = pendingShardsBuffer
                     pendingShardsBuffer = 0
@@ -287,6 +297,24 @@ class GameViewModel(
         _worldFrame.value = engine?.snapshot()
     }
 
+    fun setDebugTrainingRoomEnabled(enabled: Boolean) {
+        debugTrainingRoomEnabled = enabled
+        val activeEngine = engine ?: return
+        if (activeEngine.setDebugTrainingRoomEnabled(enabled)) {
+            _worldFrame.value = activeEngine.snapshot()
+        }
+    }
+
+    fun triggerNeutralAbility(ability: NeutralAbility): Boolean {
+        val activeEngine = engine ?: return false
+        if (!activeEngine.isLiveNeutralCombatActive()) return false
+        val activated = activeEngine.castNeutralAbility(ability)
+        if (activated) {
+            _worldFrame.value = activeEngine.snapshot()
+        }
+        return activated
+    }
+
     fun onWorldTapped(worldPos: Vec2) {
         val frame = _worldFrame.value ?: return
         val candidates = mutableListOf<Pair<String, Float>>()
@@ -344,6 +372,10 @@ class GameViewModel(
                 }
             }
 
+            InteractableType.TRAINING_CONTROLLER -> {
+                openModal(GameModal.TrainingEncounterSelector)
+            }
+
             InteractableType.ELDER_DIALOGUE,
             InteractableType.PYRE_HERMIT,
             InteractableType.LORE_TABLET -> {
@@ -363,6 +395,14 @@ class GameViewModel(
                 )
             }
         }
+    }
+
+    fun selectTrainingEncounter(encounter: TrainingEncounter) {
+        val selected = engine?.selectTrainingEncounter(encounter) == true
+        if (selected) {
+            _worldFrame.value = engine?.snapshot()
+        }
+        dismissModal()
     }
 
     fun openMenu(initialTab: MenuTab = MenuTab.COMPASS) {
@@ -495,7 +535,11 @@ class GameViewModel(
                     )
                     latestSave = fresh
                     _loadState.value = CampaignLoadState.Ready(fresh)
-                    engine = GameEngine(fresh, zoneRegistry = zoneRegistry).apply {
+                    engine = GameEngine(
+                        initialSave = fresh,
+                        zoneRegistry = zoneRegistry,
+                        initialDebugTrainingRoomEnabled = debugTrainingRoomEnabled
+                    ).apply {
                         setKitingAutoAim(_userSettings.value.kitingAutoAim)
                     }
                     _worldFrame.value = engine?.snapshot()

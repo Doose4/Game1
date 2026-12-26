@@ -105,7 +105,8 @@ enum class InteractableType {
     HEARTH_FOUNTAIN,
     PYRE_HERMIT,
     LORE_TABLET,
-    MIRROR_PORTAL
+    MIRROR_PORTAL,
+    TRAINING_CONTROLLER
 }
 
 data class InteractableNode(
@@ -222,7 +223,9 @@ data class EnemyEntity(
     val element: ElementType = archetype?.element ?: ElementType.NEUTRAL,
     val radius: Float = archetype?.radius ?: 20f,
     val isMiniBoss: Boolean = archetype?.isMiniBoss ?: false,
-    val isBoss: Boolean = archetype?.isBoss ?: false
+    val isBoss: Boolean = archetype?.isBoss ?: false,
+    val isTrainingTarget: Boolean = false,
+    val isTrainingEnemy: Boolean = false
 )
 
 enum class ProjectileVisual {
@@ -245,12 +248,16 @@ data class ProjectileEntity(
     val hitEnemyIds: Set<Int> = emptySet(),
     val statusEffect: SpellStatusEffect = SpellStatusEffect.NONE,
     val aoeOnHitRadius: Float = 0f,
-    val visual: ProjectileVisual = ProjectileVisual.SHARD
+    val visual: ProjectileVisual = ProjectileVisual.SHARD,
+    val isNeutralTrainingProjectile: Boolean = false,
+    val neutralAttackHundredths: Long = 0L,
+    val neutralAbilityPower: Double = 0.0
 )
 
 enum class GroundEffectKind {
     SPELL_TELEGRAPH,
     CLEAVE_ARC,
+    RECT_SLASH,
     RADIAL_BURST,
     SCORCH_ZONE,
     LAIR_STAGNATION,
@@ -271,7 +278,9 @@ data class GroundEffectEntity(
     val damage: Int = 0,
     val fromPlayer: Boolean = true,
     val statusEffect: SpellStatusEffect = SpellStatusEffect.NONE,
-    val triggered: Boolean = false
+    val triggered: Boolean = false,
+    val length: Float = 0f,
+    val width: Float = 0f
 )
 
 data class FloatingText(

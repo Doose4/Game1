@@ -95,6 +95,15 @@ fun resolveActiveCombatPadPreset(
 ): CombatPadPreset = if (isDebug) requested else CombatPadPreset.LEGACY_CAMPAIGN
 
 /**
+ * Returns true only when [isDebug] is true and the effective preset is
+ * [CombatPadPreset.NEUTRAL_COMBAT_PREVIEW].
+ */
+fun isDebugTrainingRoomEnabled(
+    preset: CombatPadPreset,
+    isDebug: Boolean
+): Boolean = isDebug && resolveActiveCombatPadPreset(preset, isDebug).isNeutralGesturePreview
+
+/**
  * Returns a safe fallback element when switching into a pyramid [loadout] whose
  * equipped elements do not include [currentSelected]. Prefers [CombatSlot.CENTER]
  * when occupied, otherwise the first occupied slot in [CombatSlot.UNLOCK_ORDER].

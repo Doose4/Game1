@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -52,11 +53,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -92,11 +96,17 @@ import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.WaterBlue
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlinx.coroutines.delay
 
 private val PyramidBottomClearance = 54.dp
 private const val NEUTRAL_PREVIEW_CONFIRMATION_MS = 550L
+internal val TRAINING_BAR_MENU_GAP = 8.dp
+internal val TRAINING_BAR_DEFAULT_BOTTOM_CLEARANCE = 180.dp
+internal val COMPOSURE_COUNTDOWN_FONT_SIZE = 16.sp
+internal val COMPOSURE_COUNTDOWN_OUTLINE_STROKE_PX = 4.5f
+internal val COMPOSURE_COUNTDOWN_OVERHANG = 4.dp
 
 private data class ActiveFlickState(
     val element: ElementType,
@@ -136,21 +146,35 @@ fun GameHud(
     modifier: Modifier = Modifier,
     combatLoadout: CombatLoadout? = null,
     neutralGesturePreviewEnabled: Boolean = false,
-    onNeutralPreviewAbility: (NeutralAbility) -> Unit = {}
+    onNeutralPreviewAbility: (NeutralAbility) -> Unit = {},
+    onNeutralAbilityActivate: ((NeutralAbility) -> Boolean)? = null
 ) {
+    val isNeutralLiveCombat = neutralGesturePreviewEnabled &&
+        frame.isLiveNeutralCombatActive &&
+        onNeutralAbilityActivate != null
+
     var activeFlick by remember { mutableStateOf<ActiveFlickState?>(null) }
     var confirmedNeutralPreview by remember { mutableStateOf<ConfirmedNeutralPreview?>(null) }
+    var confirmedNeutralLive by remember { mutableStateOf<ConfirmedNeutralPreview?>(null) }
     var nextPreviewToken by remember { mutableStateOf(0L) }
 
-    LaunchedEffect(combatLoadout, neutralGesturePreviewEnabled) {
+    LaunchedEffect(combatLoadout, neutralGesturePreviewEnabled, isNeutralLiveCombat) {
         activeFlick = null
         confirmedNeutralPreview = null
+        confirmedNeutralLive = null
     }
     LaunchedEffect(confirmedNeutralPreview?.token) {
         val current = confirmedNeutralPreview ?: return@LaunchedEffect
         delay(NEUTRAL_PREVIEW_CONFIRMATION_MS)
         if (confirmedNeutralPreview?.token == current.token) {
             confirmedNeutralPreview = null
+        }
+    }
+    LaunchedEffect(confirmedNeutralLive?.token) {
+        val current = confirmedNeutralLive ?: return@LaunchedEffect
+        delay(NEUTRAL_PREVIEW_CONFIRMATION_MS)
+        if (confirmedNeutralLive?.token == current.token) {
+            confirmedNeutralLive = null
         }
     }
     val labelSmallScaled = MaterialTheme.typography.labelSmall.copy(
@@ -163,6 +187,14 @@ fun GameHud(
         fontSize = (14f * textScaleFactor).sp
     )
 
+    val density = LocalDensity.current
+    var measuredHintCenterFromBottomPx by remember { mutableStateOf<Float?>(null) }
+    val trainingBarBottomPadding = if (measuredHintCenterFromBottomPx != null) {
+        with(density) { measuredHintCenterFromBottomPx!!.toDp() }
+    } else {
+        TRAINING_BAR_DEFAULT_BOTTOM_CLEARANCE
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
@@ -171,6 +203,43 @@ fun GameHud(
                 .navigationBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
+            if (frame.isLiveNeutralCombatActive) {
+                val trainingAlpha = resolveVerticalStatusBarAlpha(
+                    currentHp = frame.trainingPlayerHp,
+                    maxHp = frame.trainingPlayerMaxHp,
+                    isInCombat = frame.enemies.any { it.isTrainingEnemy },
+                    isActiveTraining = true,
+                    isSafeZone = frame.zone.isSafeZone
+                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxHeight()
+                        .padding(bottom = trainingBarBottomPadding)
+                        .testTag("training_left_hud_rail")
+                ) {
+                    HudIconAction(
+                        icon = Icons.Filled.Menu,
+                        contentDescription = stringResource(R.string.cd_menu_button),
+                        tint = BurnishedGold,
+                        tag = "menu_button",
+                        onClick = onOpenMenu
+                    )
+                    Spacer(modifier = Modifier.height(TRAINING_BAR_MENU_GAP))
+                    VerticalStatusBar(
+                        currentHp = frame.trainingPlayerHp,
+                        maxHp = frame.trainingPlayerMaxHp,
+                        xpFraction = 0f,
+                        tempHp = 0,
+                        showNumericHp = false,
+                        alpha = trainingAlpha,
+                        textScaleFactor = textScaleFactor,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
             // TOP STATUS BAR
             Column(
                 modifier = Modifier
@@ -183,121 +252,127 @@ fun GameHud(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Top
                 ) {
-                    // Left: Vitality & Shards (Sigil lights moved cleanly to Havenreach Mirror Portal)
-                    Surface(
-                        shape = CutCornerShape(8.dp),
-                        color = ObsidianSurface.copy(alpha = 0.88f),
-                        border = BorderStroke(1.dp, SlateBorder)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                    if (!frame.isLiveNeutralCombatActive) {
+                        // Left: Vitality & Shards (Sigil lights moved cleanly to Havenreach Mirror Portal)
+                        Surface(
+                            shape = CutCornerShape(8.dp),
+                            color = ObsidianSurface.copy(alpha = 0.88f),
+                            border = BorderStroke(1.dp, SlateBorder)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Text(
-                                    text = "HP ${frame.playerHp}/${frame.playerMaxHp}",
-                                    style = labelSmallScaled,
-                                    color = ParchmentInk
-                                )
-                                if (frame.wardRemainingSec > 0f) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
                                     Text(
-                                        text = "WARD",
+                                        text = "HP ${frame.playerHp}/${frame.playerMaxHp}",
                                         style = labelSmallScaled,
-                                        color = EarthGreen
+                                        color = ParchmentInk
                                     )
+                                    if (frame.wardRemainingSec > 0f) {
+                                        Text(
+                                            text = "WARD",
+                                            style = labelSmallScaled,
+                                            color = EarthGreen
+                                        )
+                                    }
+                                    if (frame.hasteRemainingSec > 0f) {
+                                        Text(
+                                            text = "HASTE",
+                                            style = labelSmallScaled,
+                                            color = WaterBlue
+                                        )
+                                    }
+                                    if (frame.isPlayerInStagnation) {
+                                        Text(
+                                            text = "STAGNANT",
+                                            style = labelSmallScaled,
+                                            color = AirYellow
+                                        )
+                                    }
                                 }
-                                if (frame.hasteRemainingSec > 0f) {
-                                    Text(
-                                        text = "HASTE",
-                                        style = labelSmallScaled,
-                                        color = WaterBlue
-                                    )
-                                }
-                                if (frame.isPlayerInStagnation) {
-                                    Text(
-                                        text = "STAGNANT",
-                                        style = labelSmallScaled,
-                                        color = AirYellow
-                                    )
-                                }
-                            }
 
-                            // Sharp HP Bar
-                            Box(
-                                modifier = Modifier
-                                    .width(146.dp)
-                                    .height(7.dp)
-                                    .background(ObsidianVoid)
-                            ) {
-                                val hpFrac = (frame.playerHp.toFloat() / frame.playerMaxHp.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                // Sharp HP Bar
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxHeight()
-                                        .fillMaxWidth(hpFrac)
-                                        .background(if (hpFrac > 0.35f) EmeraldVital else CrimsonDanger)
-                                )
-                            }
+                                        .width(146.dp)
+                                        .height(7.dp)
+                                        .background(ObsidianVoid)
+                                ) {
+                                    val hpFrac = (frame.playerHp.toFloat() / frame.playerMaxHp.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .fillMaxWidth(hpFrac)
+                                            .background(if (hpFrac > 0.35f) EmeraldVital else CrimsonDanger)
+                                    )
+                                }
 
-                            // Shards counter
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = BurnishedGold,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Text(
-                                    text = "${save.aetherShards} Shards",
-                                    style = labelSmallScaled,
-                                    color = BurnishedGold
-                                )
+                                // Shards counter
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = BurnishedGold,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "${save.aetherShards} Shards",
+                                        style = labelSmallScaled,
+                                        color = BurnishedGold
+                                    )
+                                }
                             }
                         }
                     }
 
-                    // Right: Zone Plaque + Single Menu Button
+                    // Right: Zone Plaque (campaign only) + Single Menu Button
                     Row(
                         verticalAlignment = Alignment.Top,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Surface(
-                            shape = CutCornerShape(8.dp),
-                            color = ObsidianSurface.copy(alpha = 0.88f),
-                            border = BorderStroke(1.dp, frame.zone.particleColorArgb.toComposeColor().copy(alpha = 0.7f))
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                horizontalAlignment = Alignment.End
+                        if (!frame.isLiveNeutralCombatActive) {
+                            Surface(
+                                shape = CutCornerShape(8.dp),
+                                color = ObsidianSurface.copy(alpha = 0.88f),
+                                border = BorderStroke(1.dp, frame.zone.particleColorArgb.toComposeColor().copy(alpha = 0.7f))
                             ) {
-                                Text(
-                                    text = frame.zone.title,
-                                    style = labelLargeScaled,
-                                    color = ParchmentInk,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${frame.zone.virtueTheme} · ${frame.zone.difficultyLabel}",
-                                    style = labelSmallScaled,
-                                    color = frame.zone.particleColorArgb.toComposeColor(),
-                                    maxLines = 1
-                                )
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    horizontalAlignment = Alignment.End
+                                ) {
+                                    Text(
+                                        text = frame.zone.title,
+                                        style = labelLargeScaled,
+                                        color = ParchmentInk,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${frame.zone.virtueTheme} · ${frame.zone.difficultyLabel}",
+                                        style = labelSmallScaled,
+                                        color = frame.zone.particleColorArgb.toComposeColor(),
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
 
-                        HudIconAction(
-                            icon = Icons.Filled.Menu,
-                            contentDescription = stringResource(R.string.cd_menu_button),
-                            tint = BurnishedGold,
-                            tag = "menu_button",
-                            onClick = onOpenMenu
-                        )
+                        if (!frame.isLiveNeutralCombatActive) {
+                            HudIconAction(
+                                icon = Icons.Filled.Menu,
+                                contentDescription = stringResource(R.string.cd_menu_button),
+                                tint = BurnishedGold,
+                                tag = "menu_button",
+                                onClick = onOpenMenu
+                            )
+                        }
                     }
                 }
 
@@ -378,7 +453,8 @@ fun GameHud(
                     val flick = activeFlick?.takeIf {
                         combatLoadout == null || combatLoadout.isEquipped(it.element)
                     }
-                    val activeConfirmedPreview = if (neutralGesturePreviewEnabled) confirmedNeutralPreview else null
+                    val activeConfirmedPreview = if (neutralGesturePreviewEnabled && !isNeutralLiveCombat) confirmedNeutralPreview else null
+                    val activeConfirmedLive = if (isNeutralLiveCombat) confirmedNeutralLive else null
                     if (flick != null && neutralGesturePreviewEnabled && flick.element == ElementType.NEUTRAL) {
                         val ability = NeutralGestureMapping.abilityFor(flick.gesture)
                         Surface(
@@ -449,6 +525,22 @@ fun GameHud(
                                 )
                             }
                         }
+                    } else if (activeConfirmedLive != null) {
+                        Surface(
+                            shape = CutCornerShape(6.dp),
+                            color = ObsidianVoid.copy(alpha = 0.92f),
+                            border = BorderStroke(1.5.dp, NeutralGrayReadyBorder),
+                            modifier = Modifier.testTag("neutral_live_confirmation")
+                        ) {
+                            Text(
+                                text = "✓ ${activeConfirmedLive.ability.displayName}",
+                                style = labelSmallScaled,
+                                color = ParchmentInk,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
                     } else if (activeConfirmedPreview != null) {
                         Surface(
                             shape = CutCornerShape(6.dp),
@@ -481,11 +573,21 @@ fun GameHud(
                             shape = CutCornerShape(4.dp),
                             color = ObsidianSurface.copy(alpha = 0.78f),
                             border = BorderStroke(1.dp, SlateBorder.copy(alpha = 0.8f)),
-                            modifier = if (neutralGesturePreviewEnabled) {
-                                Modifier.testTag("neutral_preview_hint")
-                            } else {
-                                Modifier
-                            }
+                            modifier = Modifier
+                                .onGloballyPositioned { coords ->
+                                    val padAboveNavPx = with(density) {
+                                        (PyramidBottomClearance + 109.dp + 6.dp).toPx()
+                                    }
+                                    val halfHintPx = coords.size.height / 2f
+                                    measuredHintCenterFromBottomPx = padAboveNavPx + halfHintPx
+                                }
+                                .then(
+                                    if (neutralGesturePreviewEnabled) {
+                                        Modifier.testTag("neutral_preview_hint")
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                         ) {
                             Text(
                                 text = if (neutralGesturePreviewEnabled) {
@@ -514,18 +616,29 @@ fun GameHud(
                                 activeFlick = next
                                 if (next != null) {
                                     confirmedNeutralPreview = null
+                                    confirmedNeutralLive = null
                                     if (!neutralGesturePreviewEnabled) {
                                         onSelectElement(next.element)
                                     }
                                 }
                             },
                             onCastSpell = onCastSpell,
-                            neutralGesturePreviewEnabled = neutralGesturePreviewEnabled,
+                            neutralGesturePreviewEnabled = neutralGesturePreviewEnabled && !isNeutralLiveCombat,
+                            isNeutralLiveCombat = isNeutralLiveCombat,
                             onNeutralPreviewRelease = { ability ->
                                 val token = nextPreviewToken + 1L
                                 nextPreviewToken = token
                                 confirmedNeutralPreview = ConfirmedNeutralPreview(ability, token)
                                 onNeutralPreviewAbility(ability)
+                            },
+                            onNeutralLiveRelease = { ability ->
+                                val activated = onNeutralAbilityActivate?.invoke(ability) == true
+                                if (activated) {
+                                    val token = nextPreviewToken + 1L
+                                    nextPreviewToken = token
+                                    confirmedNeutralLive = ConfirmedNeutralPreview(ability, token)
+                                }
+                                activated
                             }
                         )
                     } else {
@@ -696,7 +809,9 @@ private fun PyramidSpellPad(
     onFlickChanged: (ActiveFlickState?) -> Unit,
     onCastSpell: (ElementType, SpellTier) -> Unit,
     neutralGesturePreviewEnabled: Boolean = false,
-    onNeutralPreviewRelease: (NeutralAbility) -> Unit = {}
+    isNeutralLiveCombat: Boolean = false,
+    onNeutralPreviewRelease: (NeutralAbility) -> Unit = {},
+    onNeutralLiveRelease: (NeutralAbility) -> Boolean = { false }
 ) {
     val keyWidth = 56.dp
     val keyHeight = 52.dp
@@ -722,7 +837,9 @@ private fun PyramidSpellPad(
                 onFlickChanged = onFlickChanged,
                 onCastSpell = onCastSpell,
                 neutralGesturePreviewEnabled = neutralGesturePreviewEnabled,
+                isNeutralLiveCombat = isNeutralLiveCombat,
                 onNeutralPreviewRelease = onNeutralPreviewRelease,
+                onNeutralLiveRelease = onNeutralLiveRelease,
                 modifier = Modifier.size(keyWidth, keyHeight)
             )
             Spacer(modifier = Modifier.size(keyWidth, keyHeight))
@@ -742,7 +859,9 @@ private fun PyramidSpellPad(
                 onFlickChanged = onFlickChanged,
                 onCastSpell = onCastSpell,
                 neutralGesturePreviewEnabled = neutralGesturePreviewEnabled,
+                isNeutralLiveCombat = isNeutralLiveCombat,
                 onNeutralPreviewRelease = onNeutralPreviewRelease,
+                onNeutralLiveRelease = onNeutralLiveRelease,
                 modifier = Modifier.size(keyWidth, keyHeight)
             )
             PyramidSlotCell(
@@ -754,7 +873,9 @@ private fun PyramidSpellPad(
                 onFlickChanged = onFlickChanged,
                 onCastSpell = onCastSpell,
                 neutralGesturePreviewEnabled = neutralGesturePreviewEnabled,
+                isNeutralLiveCombat = isNeutralLiveCombat,
                 onNeutralPreviewRelease = onNeutralPreviewRelease,
+                onNeutralLiveRelease = onNeutralLiveRelease,
                 modifier = Modifier.size(keyWidth, keyHeight)
             )
             PyramidSlotCell(
@@ -766,7 +887,9 @@ private fun PyramidSpellPad(
                 onFlickChanged = onFlickChanged,
                 onCastSpell = onCastSpell,
                 neutralGesturePreviewEnabled = neutralGesturePreviewEnabled,
+                isNeutralLiveCombat = isNeutralLiveCombat,
                 onNeutralPreviewRelease = onNeutralPreviewRelease,
+                onNeutralLiveRelease = onNeutralLiveRelease,
                 modifier = Modifier.size(keyWidth, keyHeight)
             )
         }
@@ -784,13 +907,16 @@ private fun PyramidSlotCell(
     onCastSpell: (ElementType, SpellTier) -> Unit,
     modifier: Modifier = Modifier,
     neutralGesturePreviewEnabled: Boolean = false,
-    onNeutralPreviewRelease: (NeutralAbility) -> Unit = {}
+    isNeutralLiveCombat: Boolean = false,
+    onNeutralPreviewRelease: (NeutralAbility) -> Unit = {},
+    onNeutralLiveRelease: (NeutralAbility) -> Boolean = { false }
 ) {
     val element = if (loadout.isSlotUnlocked(slot)) loadout.equippedIn(slot) else null
     if (element == null) {
         Spacer(modifier = modifier.testTag("combat_slot_${slot.name}_empty"))
     } else {
         Box(modifier = modifier.testTag("combat_slot_${slot.name}")) {
+            val isNeutralKey = element == ElementType.NEUTRAL && (neutralGesturePreviewEnabled || isNeutralLiveCombat)
             CompassElementKey(
                 element = element,
                 frame = frame,
@@ -800,11 +926,54 @@ private fun PyramidSlotCell(
                 onCastSpell = onCastSpell,
                 modifier = Modifier.fillMaxSize(),
                 gestureKey = slot to element,
-                isNeutralPreview = neutralGesturePreviewEnabled && element == ElementType.NEUTRAL,
-                onNeutralPreviewRelease = onNeutralPreviewRelease
+                isNeutralPreview = isNeutralKey && !isNeutralLiveCombat,
+                isNeutralLive = isNeutralLiveCombat && element == ElementType.NEUTRAL,
+                onNeutralPreviewRelease = onNeutralPreviewRelease,
+                onNeutralLiveRelease = onNeutralLiveRelease
             )
+            val composureBadge = if (isNeutralKey) {
+                formatComposureBadgeSeconds(frame.composureRemainingSec)
+            } else {
+                null
+            }
+            if (composureBadge != null) {
+                val baseCountdownStyle = MaterialTheme.typography.labelLarge.copy(
+                    fontSize = (COMPOSURE_COUNTDOWN_FONT_SIZE.value * textScaleFactor).sp,
+                    lineHeight = (COMPOSURE_COUNTDOWN_FONT_SIZE.value * textScaleFactor).sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .offset(x = COMPOSURE_COUNTDOWN_OVERHANG, y = COMPOSURE_COUNTDOWN_OVERHANG)
+                        .testTag("composure_indicator")
+                ) {
+                    Text(
+                        text = composureBadge,
+                        style = baseCountdownStyle.copy(
+                            color = Color.Black,
+                            drawStyle = Stroke(
+                                width = COMPOSURE_COUNTDOWN_OUTLINE_STROKE_PX,
+                                join = StrokeJoin.Round
+                            )
+                        ),
+                        maxLines = 1,
+                        modifier = Modifier.clearAndSetSemantics {}
+                    )
+                    Text(
+                        text = composureBadge,
+                        style = baseCountdownStyle.copy(color = BurnishedGold),
+                        maxLines = 1
+                    )
+                }
+            }
         }
     }
+}
+
+internal fun formatComposureBadgeSeconds(remainingSec: Float): String? {
+    if (remainingSec <= 0f) return null
+    return ceil(remainingSec.toDouble()).toInt().coerceAtLeast(1).toString()
 }
 
 @Composable
@@ -818,7 +987,9 @@ private fun CompassElementKey(
     modifier: Modifier = Modifier,
     gestureKey: Any = element,
     isNeutralPreview: Boolean = false,
-    onNeutralPreviewRelease: (NeutralAbility) -> Unit = {}
+    isNeutralLive: Boolean = false,
+    onNeutralPreviewRelease: (NeutralAbility) -> Unit = {},
+    onNeutralLiveRelease: (NeutralAbility) -> Boolean = { false }
 ) {
     val remainingCd = frame.elementCooldowns[element] ?: 0f
     val totalCd = (frame.elementCooldownMax[element] ?: 1f).coerceAtLeast(0.01f)
@@ -850,7 +1021,9 @@ private fun CompassElementKey(
     val currentOnCast by rememberUpdatedState(onCastSpell)
     val currentOnFlickChanged by rememberUpdatedState(onFlickChanged)
     val currentIsNeutralPreview by rememberUpdatedState(isNeutralPreview)
+    val currentIsNeutralLive by rememberUpdatedState(isNeutralLive)
     val currentOnNeutralPreviewRelease by rememberUpdatedState(onNeutralPreviewRelease)
+    val currentOnNeutralLiveRelease by rememberUpdatedState(onNeutralLiveRelease)
 
     val shape = CutCornerShape(9.dp)
     Surface(
@@ -860,7 +1033,7 @@ private fun CompassElementKey(
         modifier = modifier
             .clip(shape)
             .testTag("element_flick_${element.name}")
-            .pointerInput(gestureKey, isNeutralPreview) {
+            .pointerInput(gestureKey, isNeutralPreview, isNeutralLive) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val startY = down.position.y
@@ -897,7 +1070,12 @@ private fun CompassElementKey(
                     }
 
                     if (released) {
-                        if (currentIsNeutralPreview) {
+                        if (currentIsNeutralLive) {
+                            if (currentUsable) {
+                                val ability = NeutralGestureMapping.abilityFor(resolvedGesture)
+                                currentOnNeutralLiveRelease(ability)
+                            }
+                        } else if (currentIsNeutralPreview) {
                             val ability = NeutralGestureMapping.abilityFor(resolvedGesture)
                             currentOnNeutralPreviewRelease(ability)
                         } else if (currentUsable) {
@@ -958,7 +1136,7 @@ private fun CompassElementKey(
                 } else {
                     Text(
                         text = if (activeGesture != null) {
-                            if (isNeutralPreview) {
+                            if (isNeutralPreview || isNeutralLive) {
                                 NeutralGestureMapping.abilityFor(activeGesture).shortPreviewLabel
                             } else {
                                 when (gestureToLegacyTier(activeGesture)) {

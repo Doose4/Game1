@@ -58,6 +58,7 @@ import com.example.ui.theme.CrimsonDanger
 import com.example.ui.theme.EarthGreen
 import com.example.ui.theme.FireRed
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.NeutralGrayReadyBorder
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.ParchmentInk
 import com.example.ui.theme.WaterBlue
@@ -727,6 +728,45 @@ private fun DrawScope.drawInteractableOblique(
             drawPath(stele, color = nodeAccent, style = Stroke(width = 2.4f))
             drawDiamond(center = anchor + Offset(0f, -22f), radius = 5.5f, color = nodeAccent)
         }
+
+        InteractableType.TRAINING_CONTROLLER -> {
+            val nodeAccent = node.accentColorArgb.toComposeColor()
+            drawOval(
+                color = Color.Black.copy(alpha = 0.45f),
+                topLeft = anchor + Offset(-20f, -5f),
+                size = Size(40f, 14f)
+            )
+            // Compact stone console base
+            drawRect(
+                color = Color(0xFF1D2434),
+                topLeft = anchor + Offset(-16f, -14f),
+                size = Size(32f, 14f)
+            )
+            drawRect(
+                color = nodeAccent.copy(alpha = 0.85f),
+                topLeft = anchor + Offset(-16f, -14f),
+                size = Size(32f, 14f),
+                style = Stroke(width = 2f)
+            )
+            // Angled slate plinth
+            val plinth = Path().apply {
+                moveTo(anchor.x - 13f, anchor.y - 14f)
+                lineTo(anchor.x - 10f, anchor.y - 28f)
+                lineTo(anchor.x + 10f, anchor.y - 28f)
+                lineTo(anchor.x + 13f, anchor.y - 14f)
+                close()
+            }
+            drawPath(plinth, color = Color(0xFF283146))
+            drawPath(plinth, color = NeutralGrayReadyBorder, style = Stroke(width = 1.8f))
+            // Neutral diamond selector crest above plinth
+            drawDiamond(center = anchor + Offset(0f, -36f), radius = 7.5f, color = nodeAccent)
+            drawDiamondOutline(
+                center = anchor + Offset(0f, -36f),
+                radius = 10f,
+                color = NeutralGrayReadyBorder.copy(alpha = 0.9f),
+                strokeWidth = 1.5f
+            )
+        }
     }
 }
 
@@ -835,6 +875,14 @@ private fun DrawScope.drawPlayerOblique(frame: GameWorldFrame, anchor: Offset) {
             topLeft = anchor + Offset(-30f, -22f),
             size = Size(60f, 44f),
             style = Stroke(width = 2.8f)
+        )
+    }
+    if (frame.composureRemainingSec > 0f) {
+        drawOval(
+            color = NeutralGrayReadyBorder.copy(alpha = 0.85f),
+            topLeft = anchor + Offset(-25f, -18f),
+            size = Size(50f, 36f),
+            style = Stroke(width = 2.2f)
         )
     }
 
@@ -955,6 +1003,14 @@ private fun DrawScope.drawEnemyOblique(enemy: EnemyEntity, anchor: Offset) {
         },
         style = Stroke(width = if (enemy.isBoss || enemy.isMiniBoss) 3.4f else 2.5f)
     )
+    if (enemy.isTrainingTarget) {
+        drawCircle(
+            color = ParchmentInk.copy(alpha = 0.85f),
+            radius = r * 0.56f,
+            center = bodyCenter,
+            style = Stroke(width = 1.8f)
+        )
+    }
     drawDiamond(center = bodyCenter, radius = r * 0.36f, color = color)
 
     val barW = r * 2.1f
@@ -1156,6 +1212,27 @@ private fun DrawScope.drawGroundEffect(eff: GroundEffectEntity, center: Offset) 
                 topLeft = center - Offset(eff.radius, eff.radius),
                 size = Size(eff.radius * 2f, eff.radius * 2f)
             )
+        }
+
+        GroundEffectKind.RECT_SLASH -> {
+            val alpha = (1f - progress).coerceIn(0f, 1f)
+            val angle = atan2(eff.facing.y, eff.facing.x) * (180f / PI.toFloat())
+            val len = if (eff.length > 0f) eff.length else eff.radius
+            val w = if (eff.width > 0f) eff.width else eff.radius * 0.6f
+            val baseColor = eff.element.composeColor
+            rotate(degrees = angle, pivot = center) {
+                drawRect(
+                    color = baseColor.copy(alpha = 0.38f * alpha),
+                    topLeft = Offset(center.x, center.y - w / 2f),
+                    size = Size(len, w)
+                )
+                drawRect(
+                    color = ParchmentInk.copy(alpha = 0.85f * alpha),
+                    topLeft = Offset(center.x, center.y - w / 2f),
+                    size = Size(len, w),
+                    style = Stroke(width = 2.0f)
+                )
+            }
         }
 
         GroundEffectKind.RADIAL_BURST -> {

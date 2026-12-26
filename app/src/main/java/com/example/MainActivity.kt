@@ -27,6 +27,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +61,7 @@ import com.example.ui.GameViewModel
 import com.example.ui.TitleScreen
 import com.example.ui.WorldCanvas
 import com.example.ui.defaultCombatPadPreset
+import com.example.ui.isDebugTrainingRoomEnabled
 import com.example.ui.resolveActiveCombatPadPreset
 import com.example.ui.resolveSelectedElementForLoadout
 import com.example.ui.theme.BurnishedGold
@@ -157,6 +159,10 @@ private fun GameSessionScreen(defaultHeroName: String) {
     var hasEnteredWorld by rememberSaveable { mutableStateOf(false) }
     var combatPadPreset by remember { mutableStateOf(defaultCombatPadPreset(BuildConfig.DEBUG)) }
     val activeCombatPadPreset = resolveActiveCombatPadPreset(combatPadPreset, BuildConfig.DEBUG)
+    val trainingRoomEnabled = isDebugTrainingRoomEnabled(activeCombatPadPreset, BuildConfig.DEBUG)
+    LaunchedEffect(trainingRoomEnabled) {
+        viewModel.setDebugTrainingRoomEnabled(trainingRoomEnabled)
+    }
 
     Box(
         modifier = Modifier
@@ -250,7 +256,12 @@ private fun GameSessionScreen(defaultHeroName: String) {
                             onInteract = viewModel::interactWithNearby,
                             onOpenMenu = { viewModel.openMenu() },
                             combatLoadout = activeCombatPadPreset.loadout,
-                            neutralGesturePreviewEnabled = BuildConfig.DEBUG && activeCombatPadPreset.isNeutralGesturePreview
+                            neutralGesturePreviewEnabled = BuildConfig.DEBUG && activeCombatPadPreset.isNeutralGesturePreview,
+                            onNeutralAbilityActivate = { ability ->
+                                BuildConfig.DEBUG &&
+                                    activeCombatPadPreset.isNeutralGesturePreview &&
+                                    viewModel.triggerNeutralAbility(ability)
+                            }
                         )
 
                         val modal = activeModal
@@ -278,6 +289,9 @@ private fun GameSessionScreen(defaultHeroName: String) {
                                 onSelectCombatPadPreset = { next ->
                                     if (BuildConfig.DEBUG) {
                                         combatPadPreset = next
+                                        viewModel.setDebugTrainingRoomEnabled(
+                                            isDebugTrainingRoomEnabled(next, BuildConfig.DEBUG)
+                                        )
                                         val fallback = resolveSelectedElementForLoadout(
                                             currentSelected = frame.selectedElement,
                                             loadout = next.loadout
@@ -285,6 +299,12 @@ private fun GameSessionScreen(defaultHeroName: String) {
                                         if (fallback != null) {
                                             viewModel.selectElement(fallback)
                                         }
+                                    }
+                                },
+                                activeTrainingEncounter = frame.activeTrainingEncounter,
+                                onSelectTrainingEncounter = { encounter ->
+                                    if (BuildConfig.DEBUG) {
+                                        viewModel.selectTrainingEncounter(encounter)
                                     }
                                 }
                             )

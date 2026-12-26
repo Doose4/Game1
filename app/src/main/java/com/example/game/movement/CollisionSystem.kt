@@ -3,6 +3,7 @@ package com.example.game.movement
 import com.example.game.ObstacleRect
 import com.example.game.RoomRect
 import com.example.game.Vec2
+import kotlin.math.sqrt
 
 /**
  * Pure-Kotlin 2D collision and walkable-bounds geometry system.
@@ -100,4 +101,128 @@ object CollisionSystem {
         }
         return false
     }
+
+    /**
+     * Returns true when a circle at [circleCenter] with [circleRadius] overlaps an
+     * oriented rectangle starting at [origin] extending [reach] units along [direction]
+     * with lateral half-width [halfWidth]. Inclusive on edges.
+     */
+    fun intersectsOrientedRectCircle(
+        origin: Vec2,
+        direction: Vec2,
+        reach: Float,
+        halfWidth: Float,
+        circleCenter: Vec2,
+        circleRadius: Float
+    ): Boolean {
+        if (reach <= 0f || halfWidth < 0f || circleRadius < 0f) return false
+        val dir = direction.normalized()
+        val perp = Vec2(-dir.y, dir.x)
+        val relX = circleCenter.x - origin.x
+        val relY = circleCenter.y - origin.y
+        val localForward = relX * dir.x + relY * dir.y
+        val localSide = relX * perp.x + relY * perp.y
+        val clampedForward = localForward.coerceIn(0f, reach)
+        val clampedSide = localSide.coerceIn(-halfWidth, halfWidth)
+        val dx = localForward - clampedForward
+        val dy = localSide - clampedSide
+        return dx * dx + dy * dy <= circleRadius * circleRadius
+    }
+
+    /**
+     * Returns the earliest fraction `t` in `[0f, 1f]` where segment `[start, end]`
+     * intersects a circle at [circleCenter] with [circleRadius], or `null` if no hit.
+     */
+    fun segmentCircleHitFraction(
+        start: Vec2,
+        end: Vec2,
+        circleCenter: Vec2,
+        circleRadius: Float
+    ): Float? {
+        if (circleRadius < 0f) return null
+        val fx = start.x - circleCenter.x
+        val fy = start.y - circleCenter.y
+        val rSq = circleRadius * circleRadius
+        if (fx * fx + fy * fy <= rSq) return 0f
+        val dx = end.x - start.x
+        val dy = end.y - start.y
+        val a = dx * dx + dy * dy
+        if (a <= 1e-8f) return null
+        val b = 2f * (fx * dx + fy * dy)
+        val c = fx * fx + fy * fy - rSq
+        val disc = b * b - 4f * a * c
+        if (disc < 0f) return null
+        val sqrtDisc = sqrt(disc)
+        val t1 = (-b - sqrtDisc) / (2f * a)
+        if (t1 in 0f..1f) return t1
+        val t2 = (-b + sqrtDisc) / (2f * a)
+        return if (t2 in 0f..1f) t2 else null
+    }
+
+    /**
+     * Returns the earliest fraction `t` in `[0f, 1f]` where segment `[start, end]`
+     * intersects any AABB in [obstacles] (optionally expanded by [padding]), or `null`.
+     */
+    fun segmentObstacleHitFraction(
+        start: Vec2,
+        end: Vec2,
+        obstacles: List<ObstacleRect>,
+        padding: Float = 0f
+    ): Float? {
+        var best: Float? = null
+        val dx = end.x - start.x
+        val dy = end.y - start.y
+        for (obs in obstacles) {
+            val minX = obs.x - padding
+            val maxX = obs.x + obs.width + padding
+            val minY = obs.y - padding
+            val maxY = obs.y + obs.height + padding
+            var tMin = 0f
+            var tMax = 1f
+
+            if (dx == 0f) {
+                if (start.x < minX || start.x > maxX) continue
+            } else {
+                val invDx = 1f / dx
+                var tx1 = (minX - start.x) * invDx
+                var tx2 = (maxX - start.x) * invDx
+                if (tx1 > tx2) {
+                    val tmp = tx1
+                    tx1 = tx2
+                    tx2 = tmp
+                }
+                tMin = maxOf(tMin, tx1)
+                tMax = minOf(tMax, tx2)
+                if (tMin > tMax) continue
+            }
+
+            if (dy == 0f) {
+                if (start.y < minY || start.y > maxY) continue
+            } else {
+                val invDy = 1f / dy
+                var ty1 = (minY - start.y) * invDy
+                var ty2 = (maxY - start.y) * invDy
+                if (ty1 > ty2) {
+                    val tmp = ty1
+                    ty1 = ty2
+                    ty2 = tmp
+                }
+                tMin = maxOf(tMin, ty1)
+                tMax = minOf(tMax, ty2)
+                if (tMin > tMax) continue
+            }
+
+            if (best == null || tMin < best) {
+                best = tMin
+            }
+        }
+        return best
+    }
+
+    fun segmentIntersectsObstacle(
+        start: Vec2,
+        end: Vec2,
+        obstacles: List<ObstacleRect>,
+        padding: Float = 0f
+    ): Boolean = segmentObstacleHitFraction(start, end, obstacles, padding) != null
 }

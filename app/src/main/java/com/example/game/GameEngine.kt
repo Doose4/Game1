@@ -1,8 +1,16 @@
 package com.example.game
 
 import com.example.data.CampaignSave
+import com.example.game.combat.CombatDamageCalculator
+import com.example.game.combat.CombatDamageDirection
+import com.example.game.combat.CombatDamageResolutionConfig
+import com.example.game.combat.CombatDamageResolver
 import com.example.game.combat.DamageCalculator
+import com.example.game.combat.DamageRandomSource
+import com.example.game.combat.NeutralAbility
 import com.example.game.movement.CollisionSystem
+import com.example.game.progression.CharacterStatsCalculator
+import com.example.game.progression.PermanentCharacterStats
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.random.Random
@@ -36,7 +44,16 @@ data class GameWorldFrame(
     val tappedEntityId: String?,
     val activeBanner: String?,
     val screenShake: Float,
-    val isPlayerInStagnation: Boolean = false
+    val isPlayerInStagnation: Boolean = false,
+    val isLiveNeutralCombatActive: Boolean = false,
+    val composureRemainingSec: Float = 0f,
+    val neutralCastLockSec: Float = 0f,
+    val trainingTargetRespawnSec: Float = 0f,
+    val trainingPlayerHp: Int = DebugTrainingRoom.TRAINING_PLAYER_MAX_HP,
+    val trainingPlayerMaxHp: Int = DebugTrainingRoom.TRAINING_PLAYER_MAX_HP,
+    val activeTrainingEncounter: TrainingEncounter = TrainingEncounter.TRAINING_TARGET,
+    val trainingDefeatResetSec: Float = 0f,
+    val isTrainingEncounterComplete: Boolean = false
 )
 
 sealed interface EngineEvent {
@@ -69,9 +86,14 @@ class GameEngine @JvmOverloads constructor(
     initialSave: CampaignSave,
     private val spellRegistry: SpellRegistry = SpellCatalog,
     private val enemyRegistry: EnemyRegistry = EnemyCatalog,
-    private val zoneRegistry: ZoneRegistry = WorldZones
+    private val zoneRegistry: ZoneRegistry = WorldZones,
+    initialDebugTrainingRoomEnabled: Boolean = false,
+    neutralDamageRandomSource: DamageRandomSource? = null
 ) {
-    private var zone: ZoneDefinition = zoneRegistry.get(zoneRegistry.parseOrDefault(initialSave.currentZoneId))
+    private var debugTrainingRoomEnabled: Boolean = initialDebugTrainingRoomEnabled
+    private var zone: ZoneDefinition = resolveRuntimeZone(
+        zoneRegistry.get(zoneRegistry.parseOrDefault(initialSave.currentZoneId))
+    )
     private var playerPos: Vec2 = zone.defaultSpawn
     private var playerFacing: Vec2 = Vec2(0f, -1f)
     private var playerHp: Int = initialSave.maxHp()
@@ -111,6 +133,18 @@ class GameEngine @JvmOverloads constructor(
     private var lairHazardTimer: Float = 4.2f
 
     private val rng = Random(42)
+    private val neutralRng: DamageRandomSource =
+        neutralDamageRandomSource ?: DamageRandomSource.fromRandom(rng)
+    private val baseOpeningNeutralStats: PermanentCharacterStats =
+        CharacterStatsCalculator.calculate(characterLevel = DebugTrainingRoom.NEUTRAL_PLAYER_CHAR_LEVEL)
+    private var trainingTargetRespawnSec: Float = 0f
+    private var neutralCastLockSec: Float = 0f
+    private var composureRemainingSec: Float = 0f
+    private var activeTrainingEncounter: TrainingEncounter = TrainingEncounter.TRAINING_TARGET
+    private var trainingPlayerHp: Int = DebugTrainingRoom.TRAINING_PLAYER_MAX_HP
+    private val trainingPlayerMaxHp: Int = DebugTrainingRoom.TRAINING_PLAYER_MAX_HP
+    private var trainingDefeatResetSec: Float = 0f
+    private var trainingEncounterComplete: Boolean = false
 
     init {
         loadZoneInternal(zone.id, zone.defaultSpawn)
@@ -134,7 +168,7 @@ class GameEngine @JvmOverloads constructor(
     }
 
     fun setMoveInput(input: Vec2) {
-        if (defeatHoldRemainingSec > 0f) {
+        if (defeatHoldRemainingSec > 0f || (isLiveNeutralCombatActive() && trainingDefeatResetSec > 0f)) {
             moveInput = Vec2.Zero
             return
         }
@@ -162,10 +196,202 @@ class GameEngine @JvmOverloads constructor(
         showBanner("Hearth warmth restores your vitality.", 2.2f)
     }
 
+    fun isLiveNeutralCombatActive(): Boolean =
+        debugTrainingRoomEnabled && zone.id == DebugTrainingRoom.ZONE_ID
+
+    fun currentNeutralCombatStats(): PermanentCharacterStats {
+        if (composureRemainingSec <= 0f) return baseOpeningNeutralStats
+        return baseOpeningNeutralStats.copy(
+            defenseHundredths = DebugTrainingRoom.applyComposureBonusHundredths(
+                baseOpeningNeutralStats.defenseHundredths
+            ),
+            closeAttackHundredths = DebugTrainingRoom.applyComposureBonusHundredths(
+                baseOpeningNeutralStats.closeAttackHundredths
+            ),
+            farAttackHundredths = DebugTrainingRoom.applyComposureBonusHundredths(
+                baseOpeningNeutralStats.farAttackHundredths
+            )
+        )
+    }
+
+    fun castNeutralAbility(ability: NeutralAbility): Boolean {
+        if (!isLiveNeutralCombatActive()) return false
+        if (defeatHoldRemainingSec > 0f || trainingDefeatResetSec > 0f) return false
+        if ((elementCooldowns[ElementType.NEUTRAL] ?: 0f) > 0f) return false
+
+        return when (ability) {
+            NeutralAbility.STRIKE -> castNeutralStrike()
+            NeutralAbility.SLINGSHOT -> castNeutralSlingshot()
+            NeutralAbility.COMPOSURE -> castNeutralComposure()
+        }
+    }
+
+    private fun applySharedNeutralCooldown(durationSec: Float) {
+        val existing = elementCooldowns[ElementType.NEUTRAL] ?: 0f
+        if (durationSec > existing) {
+            elementCooldowns[ElementType.NEUTRAL] = durationSec
+            elementCooldownMax[ElementType.NEUTRAL] = durationSec
+        }
+    }
+
+    private fun resolveNeutralAimDirection(aimRange: Float): Vec2 {
+        if (kitingAutoAim) {
+            val nearest = enemies
+                .filter { it.hp > 0 && it.position.distanceTo(playerPos) <= aimRange }
+                .minByOrNull { it.position.distanceTo(playerPos) }
+            if (nearest != null) {
+                playerFacing = (nearest.position - playerPos).normalized()
+            }
+        }
+        return playerFacing.normalized()
+    }
+
+    private fun castNeutralStrike(): Boolean {
+        val dir = resolveNeutralAimDirection(DebugTrainingRoom.STRIKE_REACH_UNITS + 70f)
+        val stats = currentNeutralCombatStats()
+        applySharedNeutralCooldown(DebugTrainingRoom.STRIKE_COOLDOWN_SEC)
+        neutralCastLockSec = DebugTrainingRoom.STRIKE_CAST_LOCK_SEC
+        queuedEvents += EngineEvent.SoundTriggered(GameSoundEffect.CAST_CLOSE)
+
+        groundEffects += GroundEffectEntity(
+            id = nextEntityId++,
+            kind = GroundEffectKind.RECT_SLASH,
+            element = ElementType.NEUTRAL,
+            position = playerPos,
+            facing = dir,
+            radius = DebugTrainingRoom.STRIKE_REACH_UNITS,
+            remainingSec = DebugTrainingRoom.STRIKE_VISUAL_DURATION_SEC,
+            totalSec = DebugTrainingRoom.STRIKE_VISUAL_DURATION_SEC,
+            damage = 0,
+            fromPlayer = true,
+            length = DebugTrainingRoom.STRIKE_REACH_UNITS,
+            width = DebugTrainingRoom.STRIKE_WIDTH_UNITS
+        )
+
+        val hitIds = mutableSetOf<Int>()
+        for (ei in enemies.indices) {
+            val enemy = enemies[ei]
+            if (enemy.hp <= 0 || enemy.id in hitIds) continue
+            val inRect = CollisionSystem.intersectsOrientedRectCircle(
+                origin = playerPos,
+                direction = dir,
+                reach = DebugTrainingRoom.STRIKE_REACH_UNITS,
+                halfWidth = DebugTrainingRoom.STRIKE_HALF_WIDTH_UNITS,
+                circleCenter = enemy.position,
+                circleRadius = enemy.radius
+            )
+            if (!inRect) continue
+            if (CollisionSystem.segmentIntersectsObstacle(playerPos, enemy.position, zone.obstacles)) {
+                continue
+            }
+            hitIds += enemy.id
+            applyNeutralTrainingDamage(
+                index = ei,
+                attackStatHundredths = stats.closeAttackHundredths,
+                abilityPower = DebugTrainingRoom.STRIKE_POWER,
+                events = queuedEvents
+            )
+        }
+        return true
+    }
+
+    private fun castNeutralSlingshot(): Boolean {
+        val dir = resolveNeutralAimDirection(DebugTrainingRoom.SLINGSHOT_MAX_RANGE_UNITS)
+        val stats = currentNeutralCombatStats()
+        applySharedNeutralCooldown(DebugTrainingRoom.SLINGSHOT_COOLDOWN_SEC)
+        neutralCastLockSec = DebugTrainingRoom.SLINGSHOT_CAST_LOCK_SEC
+        queuedEvents += EngineEvent.SoundTriggered(GameSoundEffect.CAST_FAR)
+
+        projectiles += ProjectileEntity(
+            id = nextEntityId++,
+            fromPlayer = true,
+            element = ElementType.NEUTRAL,
+            position = playerPos,
+            velocity = dir * DebugTrainingRoom.SLINGSHOT_SPEED_UNITS_PER_SEC,
+            radius = DebugTrainingRoom.SLINGSHOT_PROJECTILE_RADIUS,
+            damage = 0,
+            remainingDistance = DebugTrainingRoom.SLINGSHOT_MAX_RANGE_UNITS,
+            piercing = false,
+            statusEffect = SpellStatusEffect.NONE,
+            aoeOnHitRadius = 0f,
+            visual = ProjectileVisual.ORB,
+            isNeutralTrainingProjectile = true,
+            neutralAttackHundredths = stats.farAttackHundredths,
+            neutralAbilityPower = DebugTrainingRoom.SLINGSHOT_POWER
+        )
+        return true
+    }
+
+    private fun castNeutralComposure(): Boolean {
+        applySharedNeutralCooldown(DebugTrainingRoom.COMPOSURE_COOLDOWN_SEC)
+        neutralCastLockSec = DebugTrainingRoom.COMPOSURE_CAST_LOCK_SEC
+        composureRemainingSec = DebugTrainingRoom.COMPOSURE_DURATION_SEC
+        spawnFloatingText("COMPOSURE", playerPos + Vec2(0f, -38f), GamePalette.NEUTRAL_GRAY)
+        queuedEvents += EngineEvent.SoundTriggered(GameSoundEffect.HEAL)
+        return true
+    }
+
+    fun selectTrainingEncounter(encounter: TrainingEncounter): Boolean {
+        if (!isLiveNeutralCombatActive()) return false
+        activeTrainingEncounter = encounter
+        resetActiveTrainingEncounter(bannerText = "${encounter.displayName} ready.")
+        return true
+    }
+
+    private fun resetActiveTrainingEncounter(bannerText: String) {
+        trainingTargetRespawnSec = 0f
+        neutralCastLockSec = 0f
+        globalCastLockSec = 0f
+        composureRemainingSec = 0f
+        wardRemainingSec = 0f
+        hasteBuffSec = 0f
+        elementCooldowns.remove(ElementType.NEUTRAL)
+        elementCooldownMax.remove(ElementType.NEUTRAL)
+        trainingPlayerHp = trainingPlayerMaxHp
+        trainingDefeatResetSec = 0f
+        trainingEncounterComplete = false
+        moveInput = Vec2.Zero
+        playerPos = clampToZoneShape(DebugTrainingRoom.DEFAULT_SPAWN)
+        playerFacing = DebugTrainingRoom.INITIAL_FACING
+        projectiles.clear()
+        groundEffects.clear()
+        floatingTexts.clear()
+        enemies.clear()
+        enemies += TrainingCombat.spawnEncounter(activeTrainingEncounter) { nextEntityId++ }
+        showBanner(bannerText, 2.2f)
+    }
+
+    private fun clearTrainingCombatState() {
+        trainingTargetRespawnSec = 0f
+        neutralCastLockSec = 0f
+        composureRemainingSec = 0f
+        trainingPlayerHp = trainingPlayerMaxHp
+        trainingDefeatResetSec = 0f
+        trainingEncounterComplete = false
+        activeTrainingEncounter = TrainingEncounter.TRAINING_TARGET
+        elementCooldowns.remove(ElementType.NEUTRAL)
+        elementCooldownMax.remove(ElementType.NEUTRAL)
+    }
+
+    fun setDebugTrainingRoomEnabled(enabled: Boolean): Boolean {
+        if (debugTrainingRoomEnabled == enabled) return false
+        debugTrainingRoomEnabled = enabled
+        when {
+            !enabled && zone.id == DebugTrainingRoom.ZONE_ID -> {
+                val town = zoneRegistry.get(ZoneId.TOWN_HAVEN)
+                loadZoneInternal(town, town.defaultSpawn, initialFacing = DebugTrainingRoom.INITIAL_FACING)
+            }
+            zone.id == ZoneId.TOWN_HAVEN.name -> {
+                zone = resolveRuntimeZone(zoneRegistry.get(ZoneId.TOWN_HAVEN))
+            }
+        }
+        return true
+    }
+
     fun warpToZone(zoneId: String) {
         val resolvedId = zoneRegistry.findById(zoneId)?.id ?: zoneRegistry.parseOrDefault(zoneId)
-        val target = zoneRegistry.get(resolvedId)
-        loadZoneInternal(resolvedId, target.defaultSpawn)
+        val target = resolveZoneDefinition(resolvedId)
+        loadZoneInternal(target, target.defaultSpawn)
     }
 
     fun warpToZone(zoneId: ZoneId) = warpToZone(zoneId.name)
@@ -535,6 +761,27 @@ class GameEngine @JvmOverloads constructor(
         if (globalCastLockSec > 0f) {
             globalCastLockSec = max(0f, globalCastLockSec - dt)
         }
+        if (neutralCastLockSec > 0f) {
+            neutralCastLockSec = max(0f, neutralCastLockSec - dt)
+        }
+        if (composureRemainingSec > 0f) {
+            composureRemainingSec = max(0f, composureRemainingSec - dt)
+        }
+        if (isLiveNeutralCombatActive() && trainingDefeatResetSec > 0f) {
+            trainingDefeatResetSec = max(0f, trainingDefeatResetSec - dt)
+            moveInput = Vec2.Zero
+            if (trainingDefeatResetSec <= 0f) {
+                resetActiveTrainingEncounter(bannerText = "${activeTrainingEncounter.displayName} reset.")
+            }
+            return events
+        }
+        if (isLiveNeutralCombatActive() && trainingTargetRespawnSec > 0f) {
+            trainingTargetRespawnSec = max(0f, trainingTargetRespawnSec - dt)
+            if (trainingTargetRespawnSec <= 0f) {
+                enemies.removeAll { it.isTrainingTarget }
+                enemies += DebugTrainingRoom.createTrainingTarget(nextEntityId++)
+            }
+        }
 
         val castFactor = if (globalCastLockSec > 0f) 0.58f else 1f
         val hasteFactor = if (hasteBuffSec > 0f) 1.32f else 1f
@@ -564,8 +811,18 @@ class GameEngine @JvmOverloads constructor(
             it.targetZone !in exitsPendingReentry && it.position.distanceTo(playerPos) <= it.radius
         }
         if (exit != null) {
-            loadZoneInternal(exit.targetZone, exit.spawnPos)
-            events += EngineEvent.ZoneChanged(exit.targetZone)
+            val wasTraining = zone.id == DebugTrainingRoom.ZONE_ID
+            val enteringTraining = debugTrainingRoomEnabled && exit.targetZone == DebugTrainingRoom.ZONE_ID
+            val nextZone = resolveZoneDefinition(exit.targetZone)
+            val initialFacing = when {
+                enteringTraining -> DebugTrainingRoom.INITIAL_FACING
+                wasTraining -> DebugTrainingRoom.TOWN_RETURN_FACING
+                else -> null
+            }
+            loadZoneInternal(nextZone, exit.spawnPos, initialFacing = initialFacing)
+            if (!enteringTraining && !wasTraining) {
+                events += EngineEvent.ZoneChanged(nextZone.id)
+            }
             return events
         }
 
@@ -613,8 +870,61 @@ class GameEngine @JvmOverloads constructor(
         for (i in projectiles.indices) {
             val p = projectiles[i]
             val delta = p.velocity * dt
-            val nextPos = p.position + delta
             val traveled = delta.length()
+            if (p.isNeutralTrainingProjectile) {
+                val clampedTraveled = min(traveled, max(0f, p.remainingDistance))
+                val stepEnd = if (traveled > 1e-6f) {
+                    p.position + delta * (clampedTraveled / traveled)
+                } else {
+                    p.position
+                }
+                val obsT = CollisionSystem.segmentObstacleHitFraction(
+                    start = p.position,
+                    end = stepEnd,
+                    obstacles = zone.obstacles,
+                    padding = p.radius
+                )
+                var bestEnemyIdx = -1
+                var bestEnemyT = Float.MAX_VALUE
+                for (ei in enemies.indices) {
+                    val enemy = enemies[ei]
+                    if (enemy.hp <= 0 || enemy.id in p.hitEnemyIds) continue
+                    val hitT = CollisionSystem.segmentCircleHitFraction(
+                        start = p.position,
+                        end = stepEnd,
+                        circleCenter = enemy.position,
+                        circleRadius = enemy.radius + p.radius
+                    )
+                    if (hitT != null && hitT < bestEnemyT) {
+                        bestEnemyT = hitT
+                        bestEnemyIdx = ei
+                    }
+                }
+                if (bestEnemyIdx >= 0 && (obsT == null || bestEnemyT <= obsT)) {
+                    applyNeutralTrainingDamage(
+                        index = bestEnemyIdx,
+                        attackStatHundredths = p.neutralAttackHundredths,
+                        abilityPower = p.neutralAbilityPower,
+                        events = events
+                    )
+                    toRemove += i
+                    continue
+                }
+                if (obsT != null ||
+                    isPointBlocked(stepEnd, 5f) ||
+                    p.remainingDistance - traveled <= 0f
+                ) {
+                    toRemove += i
+                    continue
+                }
+                projectiles[i] = p.copy(
+                    position = stepEnd,
+                    remainingDistance = p.remainingDistance - traveled
+                )
+                continue
+            }
+
+            val nextPos = p.position + delta
 
             if (isPointBlocked(nextPos, 5f) || p.remainingDistance - traveled <= 0f) {
                 if (p.fromPlayer && p.aoeOnHitRadius > 0f) {
@@ -807,9 +1117,16 @@ class GameEngine @JvmOverloads constructor(
     }
 
     private fun updateEnemies(dt: Float, events: MutableList<EngineEvent>) {
+        if (isLiveNeutralCombatActive() && trainingDefeatResetSec > 0f) return
         for (i in enemies.indices) {
             var enemy = enemies[i]
             if (enemy.hp <= 0) continue
+            if (enemy.isTrainingTarget) continue
+            if (enemy.isTrainingEnemy) {
+                updateTrainingEnemy(i, enemy, dt, events)
+                if (trainingDefeatResetSec > 0f) return
+                continue
+            }
 
             if (enemy.burnTimer > 0f) {
                 val prevTick = (enemy.burnTimer * 2f).toInt()
@@ -928,6 +1245,131 @@ class GameEngine @JvmOverloads constructor(
             }
 
             enemies[i] = enemy
+        }
+        applyTrainingEnemySeparation(dt)
+    }
+
+    private fun updateTrainingEnemy(
+        index: Int,
+        initial: EnemyEntity,
+        dt: Float,
+        events: MutableList<EngineEvent>
+    ) {
+        if (!isLiveNeutralCombatActive() || trainingDefeatResetSec > 0f) return
+        val spec = TrainingCombat.specFor(initial.enemyId)
+        var enemy = initial.copy(attackCooldown = max(0f, initial.attackCooldown - dt))
+        val distToPlayer = enemy.position.distanceTo(playerPos)
+
+        when (enemy.phase) {
+            EnemyAiPhase.PATROL,
+            EnemyAiPhase.CHASE -> {
+                val toPlayer = (playerPos - enemy.position).normalized()
+                enemy = enemy.copy(facing = toPlayer, phase = EnemyAiPhase.CHASE)
+                if (distToPlayer <= spec.attackRange && enemy.attackCooldown <= 0f) {
+                    val lockedEnemy = enemy.copy(
+                        phase = EnemyAiPhase.WIND_UP,
+                        phaseTimer = spec.windUpSec,
+                        targetPos = playerPos
+                    )
+                    enemy = lockedEnemy
+                    groundEffects += GroundEffectEntity(
+                        id = nextEntityId++,
+                        kind = GroundEffectKind.SPELL_TELEGRAPH,
+                        element = ElementType.NEUTRAL,
+                        position = TrainingCombat.telegraphCenter(lockedEnemy, spec),
+                        radius = spec.telegraphRadius,
+                        remainingSec = spec.windUpSec,
+                        totalSec = spec.windUpSec,
+                        damage = 0,
+                        fromPlayer = false
+                    )
+                } else if (distToPlayer > spec.attackRange * 0.85f) {
+                    val approachDir = TrainingCombat.computeApproachDirection(enemy, playerPos, enemies)
+                    val step = approachDir * (spec.moveSpeed * dt)
+                    enemy = enemy.copy(
+                        position = moveWithCollision(enemy.position, enemy.radius, step)
+                    )
+                }
+            }
+
+            EnemyAiPhase.WIND_UP -> {
+                val rem = enemy.phaseTimer - dt
+                if (rem <= 0f) {
+                    val didHit = TrainingCombat.isPlayerInAttackHitZone(
+                        enemy = enemy,
+                        spec = spec,
+                        playerPos = playerPos
+                    )
+                    if (spec.lungeDistance > 0f) {
+                        val lungeDir = (enemy.targetPos - enemy.position).normalized()
+                        val lungeDelta = lungeDir * min(spec.lungeDistance, enemy.position.distanceTo(enemy.targetPos))
+                        enemy = enemy.copy(
+                            position = moveWithCollision(enemy.position, enemy.radius, lungeDelta)
+                        )
+                    }
+                    if (didHit) {
+                        applyTrainingEnemyHitToPlayer(spec, events)
+                    }
+                    enemy = enemy.copy(
+                        phase = EnemyAiPhase.RECOVER,
+                        phaseTimer = spec.recoverySec,
+                        attackCooldown = spec.attackIntervalSec
+                    )
+                } else {
+                    enemy = enemy.copy(phaseTimer = rem)
+                }
+            }
+
+            EnemyAiPhase.RECOVER -> {
+                val rem = enemy.phaseTimer - dt
+                enemy = if (rem <= 0f) {
+                    enemy.copy(phase = EnemyAiPhase.CHASE, phaseTimer = 0f)
+                } else {
+                    enemy.copy(phaseTimer = rem)
+                }
+            }
+        }
+
+        enemies[index] = enemy
+    }
+
+    private fun applyTrainingEnemySeparation(dt: Float) {
+        if (!isLiveNeutralCombatActive() || trainingDefeatResetSec > 0f) return
+        val snapshot = enemies.toList()
+        for (i in enemies.indices) {
+            val enemy = enemies[i]
+            val sepStep = TrainingCombat.computeSeparationStep(enemy, snapshot, dt)
+            if (sepStep.x != 0f || sepStep.y != 0f) {
+                enemies[i] = enemy.copy(
+                    position = moveWithCollision(enemy.position, enemy.radius, sepStep)
+                )
+            }
+        }
+    }
+
+    private fun applyTrainingEnemyHitToPlayer(
+        spec: TrainingEnemySpec,
+        events: MutableList<EngineEvent>
+    ) {
+        if (!isLiveNeutralCombatActive() || trainingDefeatResetSec > 0f) return
+        val defenderStats = currentNeutralCombatStats()
+        val (_, dmgLong) = TrainingCombat.resolveIncomingAttack(
+            spec = spec,
+            defenderDefenseHundredths = defenderStats.defenseHundredths,
+            randomSource = neutralRng
+        )
+        trainingPlayerHp = max(0L, trainingPlayerHp.toLong() - dmgLong).toInt()
+        screenShake = 4.5f
+        spawnFloatingText("-$dmgLong", playerPos + Vec2(0f, -28f), GamePalette.CRIMSON_DANGER)
+
+        if (trainingPlayerHp <= 0) {
+            trainingDefeatResetSec = DebugTrainingRoom.TRAINING_DEFEAT_RESET_SEC
+            moveInput = Vec2.Zero
+            groundEffects.removeAll { it.kind == GroundEffectKind.SPELL_TELEGRAPH }
+            showBanner("Defeated — resetting encounter…", DebugTrainingRoom.TRAINING_DEFEAT_RESET_SEC)
+            events += EngineEvent.SoundTriggered(GameSoundEffect.DEFEAT)
+        } else {
+            events += EngineEvent.SoundTriggered(GameSoundEffect.PLAYER_HURT)
         }
     }
 
@@ -1098,7 +1540,67 @@ class GameEngine @JvmOverloads constructor(
         events?.add(EngineEvent.SoundTriggered(GameSoundEffect.HIT))
 
         if (newHp <= 0) {
-            handleEnemyDeath(enemy, events)
+            if (enemy.isTrainingTarget) {
+                trainingTargetRespawnSec = DebugTrainingRoom.TRAINING_TARGET_RESPAWN_SEC
+            } else {
+                handleEnemyDeath(enemy, events)
+            }
+        }
+    }
+
+    private fun applyNeutralTrainingDamage(
+        index: Int,
+        attackStatHundredths: Long,
+        abilityPower: Double,
+        events: MutableList<EngineEvent>?
+    ) {
+        val enemy = enemies[index]
+        if (enemy.hp <= 0) return
+
+        val defenseHundredths = if (enemy.isTrainingEnemy) {
+            TrainingCombat.specFor(enemy.enemyId).defenseHundredths
+        } else {
+            DebugTrainingRoom.TRAINING_TARGET_DEFENSE_HUNDREDTHS
+        }
+        val rawResult = CombatDamageCalculator.calculateFromHundredths(
+            attackStatHundredths = attackStatHundredths,
+            defenseStatHundredths = defenseHundredths,
+            abilityPower = abilityPower,
+            effectiveness = DebugTrainingRoom.NEUTRAL_EFFECTIVENESS,
+            attackingElementLevel = DebugTrainingRoom.NEUTRAL_PLAYER_ELEMENT_LEVEL,
+            direction = CombatDamageDirection.OUTGOING,
+            earnedDefenseTrainingRanks = 0L
+        )
+        val resolution = CombatDamageResolver.resolve(
+            damageResult = rawResult,
+            randomSource = neutralRng,
+            config = CombatDamageResolutionConfig.DEFAULT
+        )
+        val finalDmgLong = resolution.finalDamage
+        val newHpLong = max(0L, enemy.hp.toLong() - finalDmgLong)
+        val updated = enemy.copy(hp = newHpLong.toInt())
+        enemies[index] = updated
+
+        spawnFloatingText(finalDmgLong.toString(), enemy.position + Vec2(0f, -24f), ElementType.NEUTRAL.colorArgb)
+        events?.add(EngineEvent.SoundTriggered(GameSoundEffect.HIT))
+
+        if (newHpLong <= 0L) {
+            when {
+                updated.isTrainingTarget -> {
+                    trainingTargetRespawnSec = DebugTrainingRoom.TRAINING_TARGET_RESPAWN_SEC
+                }
+                updated.isTrainingEnemy -> {
+                    val anyAlive = enemies.any { it.isTrainingEnemy && it.hp > 0 }
+                    if (!anyAlive) {
+                        trainingEncounterComplete = true
+                        groundEffects.removeAll { it.kind == GroundEffectKind.SPELL_TELEGRAPH }
+                        showBanner("Encounter cleared! Use the Encounters console to select again.", 3.6f)
+                    }
+                }
+                else -> {
+                    handleEnemyDeath(updated, events)
+                }
+            }
         }
     }
 
@@ -1166,9 +1668,54 @@ class GameEngine @JvmOverloads constructor(
         }
     }
 
+    private fun resolveRuntimeZone(baseZone: ZoneDefinition): ZoneDefinition =
+        if (debugTrainingRoomEnabled && baseZone.id == ZoneId.TOWN_HAVEN.name) {
+            DebugTrainingRoom.applyTownNorthExitOverride(baseZone)
+        } else {
+            baseZone
+        }
+
+    private fun resolveZoneDefinition(zoneId: String): ZoneDefinition =
+        if (debugTrainingRoomEnabled && zoneId == DebugTrainingRoom.ZONE_ID) {
+            DebugTrainingRoom.createDefinition()
+        } else {
+            val base = zoneRegistry.findById(zoneId)
+                ?: zoneRegistry.get(zoneRegistry.parseOrDefault(zoneId))
+            resolveRuntimeZone(base)
+        }
+
     private fun loadZoneInternal(zoneId: String, spawnPos: Vec2) {
-        zone = zoneRegistry.findById(zoneId) ?: zoneRegistry.get(zoneRegistry.parseOrDefault(zoneId))
+        loadZoneInternal(resolveZoneDefinition(zoneId), spawnPos)
+    }
+
+    internal fun loadDebugTrainingZoneForTest(
+        targetZone: ZoneDefinition,
+        spawnPos: Vec2,
+        initialFacing: Vec2? = null,
+        extraEnemies: List<EnemyEntity> = emptyList()
+    ) {
+        loadZoneInternal(targetZone, spawnPos, initialFacing)
+        if (extraEnemies.isNotEmpty()) {
+            enemies.clear()
+            enemies += extraEnemies
+        }
+    }
+
+    private fun loadZoneInternal(
+        targetZone: ZoneDefinition,
+        spawnPos: Vec2,
+        initialFacing: Vec2? = null
+    ) {
+        val wasTraining = zone.id == DebugTrainingRoom.ZONE_ID
+        val enteringTraining = debugTrainingRoomEnabled && targetZone.id == DebugTrainingRoom.ZONE_ID
+        if (wasTraining || enteringTraining) {
+            clearTrainingCombatState()
+        }
+        zone = targetZone
         playerPos = clampToZoneShape(spawnPos)
+        if (initialFacing != null) {
+            playerFacing = initialFacing
+        }
         exitsPendingReentry = zone.exits
             .filter { it.position.distanceTo(playerPos) <= it.radius + 14f }
             .map { it.targetZone }
@@ -1180,6 +1727,10 @@ class GameEngine @JvmOverloads constructor(
         floatingTexts.clear()
         enemies.clear()
         lairHazardTimer = 4.2f
+
+        if (enteringTraining) {
+            enemies += DebugTrainingRoom.createTrainingTarget(nextEntityId++)
+        }
 
         zone.enemySpawns.forEach { spawn ->
             val spawnSpec = specOf(spawn.enemyId)
@@ -1309,7 +1860,16 @@ class GameEngine @JvmOverloads constructor(
             tappedEntityId = tappedEntityId,
             activeBanner = activeBanner,
             screenShake = screenShake,
-            isPlayerInStagnation = inStag
+            isPlayerInStagnation = inStag,
+            isLiveNeutralCombatActive = isLiveNeutralCombatActive(),
+            composureRemainingSec = composureRemainingSec,
+            neutralCastLockSec = neutralCastLockSec,
+            trainingTargetRespawnSec = trainingTargetRespawnSec,
+            trainingPlayerHp = trainingPlayerHp,
+            trainingPlayerMaxHp = trainingPlayerMaxHp,
+            activeTrainingEncounter = activeTrainingEncounter,
+            trainingDefeatResetSec = trainingDefeatResetSec,
+            isTrainingEncounterComplete = trainingEncounterComplete
         )
     }
 }
