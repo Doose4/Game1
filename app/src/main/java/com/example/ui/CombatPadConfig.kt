@@ -14,7 +14,8 @@ import com.example.game.ElementType
 enum class CombatPadPreset(
     val label: String,
     val summary: String,
-    val loadout: CombatLoadout?
+    val loadout: CombatLoadout?,
+    val isNeutralGesturePreview: Boolean = false
 ) {
     LEGACY_CAMPAIGN(
         label = "Legacy Campaign",
@@ -67,8 +68,31 @@ enum class CombatPadPreset(
             .learn(ElementType.AIR)
             .swapSlots(CombatSlot.CENTER, CombatSlot.TOP)
             .equipInSlot(CombatSlot.TOP, ElementType.AIR)
+    ),
+    NEUTRAL_COMBAT_PREVIEW(
+        label = "Neutral Combat Preview",
+        summary = "C: Neutral · Gesture only",
+        loadout = CombatLoadout.initial(),
+        isNeutralGesturePreview = true
     )
 }
+
+/**
+ * Resolves the default combat pad preset for a fresh gameplay session.
+ * Debug builds start in [CombatPadPreset.NEUTRAL_COMBAT_PREVIEW]; release
+ * builds stay on [CombatPadPreset.LEGACY_CAMPAIGN].
+ */
+fun defaultCombatPadPreset(isDebug: Boolean): CombatPadPreset =
+    if (isDebug) CombatPadPreset.NEUTRAL_COMBAT_PREVIEW else CombatPadPreset.LEGACY_CAMPAIGN
+
+/**
+ * Resolves the effective combat pad preset, forcing [CombatPadPreset.LEGACY_CAMPAIGN]
+ * whenever [isDebug] is `false` so debug presets cannot activate in release builds.
+ */
+fun resolveActiveCombatPadPreset(
+    requested: CombatPadPreset,
+    isDebug: Boolean
+): CombatPadPreset = if (isDebug) requested else CombatPadPreset.LEGACY_CAMPAIGN
 
 /**
  * Returns a safe fallback element when switching into a pyramid [loadout] whose

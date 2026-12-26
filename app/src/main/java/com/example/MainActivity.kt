@@ -54,12 +54,13 @@ import com.example.data.RoomCampaignRepository
 import com.example.data.UserSettingsStore
 import com.example.data.VeiledCompassDatabase
 import com.example.ui.CampaignLoadState
-import com.example.ui.CombatPadPreset
 import com.example.ui.GameHud
 import com.example.ui.GameModalOverlay
 import com.example.ui.GameViewModel
 import com.example.ui.TitleScreen
 import com.example.ui.WorldCanvas
+import com.example.ui.defaultCombatPadPreset
+import com.example.ui.resolveActiveCombatPadPreset
 import com.example.ui.resolveSelectedElementForLoadout
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.CrimsonDanger
@@ -154,8 +155,8 @@ private fun GameSessionScreen(defaultHeroName: String) {
     }
 
     var hasEnteredWorld by rememberSaveable { mutableStateOf(false) }
-    var combatPadPreset by remember { mutableStateOf(CombatPadPreset.LEGACY_CAMPAIGN) }
-    val activeCombatPadPreset = if (BuildConfig.DEBUG) combatPadPreset else CombatPadPreset.LEGACY_CAMPAIGN
+    var combatPadPreset by remember { mutableStateOf(defaultCombatPadPreset(BuildConfig.DEBUG)) }
+    val activeCombatPadPreset = resolveActiveCombatPadPreset(combatPadPreset, BuildConfig.DEBUG)
 
     Box(
         modifier = Modifier
@@ -248,7 +249,8 @@ private fun GameSessionScreen(defaultHeroName: String) {
                             onCastSpell = viewModel::castSpell,
                             onInteract = viewModel::interactWithNearby,
                             onOpenMenu = { viewModel.openMenu() },
-                            combatLoadout = activeCombatPadPreset.loadout
+                            combatLoadout = activeCombatPadPreset.loadout,
+                            neutralGesturePreviewEnabled = BuildConfig.DEBUG && activeCombatPadPreset.isNeutralGesturePreview
                         )
 
                         val modal = activeModal

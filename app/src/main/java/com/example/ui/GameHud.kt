@@ -72,6 +72,9 @@ import com.example.game.GameWorldFrame
 import com.example.game.SpellCatalog
 import com.example.game.SpellTier
 import com.example.game.Vec2
+import com.example.game.combat.CombatKeyGesture
+import com.example.game.combat.NeutralAbility
+import com.example.game.combat.NeutralGestureMapping
 import com.example.ui.theme.AirYellow
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.CooldownDisabledBorder
@@ -90,13 +93,35 @@ import com.example.ui.theme.WaterBlue
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlinx.coroutines.delay
 
 private val PyramidBottomClearance = 54.dp
+private const val NEUTRAL_PREVIEW_CONFIRMATION_MS = 550L
 
 private data class ActiveFlickState(
     val element: ElementType,
+    val gesture: CombatKeyGesture
+) {
     val tier: SpellTier
+        get() = gestureToLegacyTier(gesture)
+}
+
+private data class ConfirmedNeutralPreview(
+    val ability: NeutralAbility,
+    val token: Long
 )
+
+private fun gestureToLegacyTier(gesture: CombatKeyGesture): SpellTier = when (gesture) {
+    CombatKeyGesture.TAP -> SpellTier.MEDIUM
+    CombatKeyGesture.FLICK_UP -> SpellTier.STRONG
+    CombatKeyGesture.FLICK_DOWN -> SpellTier.FAST
+}
+
+private fun neutralGestureDirectionLabel(gesture: CombatKeyGesture): String = when (gesture) {
+    CombatKeyGesture.TAP -> "● TAP"
+    CombatKeyGesture.FLICK_UP -> "▲ UP"
+    CombatKeyGesture.FLICK_DOWN -> "▼ DOWN"
+}
 
 @Composable
 fun GameHud(
@@ -109,11 +134,24 @@ fun GameHud(
     onInteract: () -> Unit,
     onOpenMenu: () -> Unit,
     modifier: Modifier = Modifier,
-    combatLoadout: CombatLoadout? = null
+    combatLoadout: CombatLoadout? = null,
+    neutralGesturePreviewEnabled: Boolean = false,
+    onNeutralPreviewAbility: (NeutralAbility) -> Unit = {}
 ) {
     var activeFlick by remember { mutableStateOf<ActiveFlickState?>(null) }
-    LaunchedEffect(combatLoadout) {
+    var confirmedNeutralPreview by remember { mutableStateOf<ConfirmedNeutralPreview?>(null) }
+    var nextPreviewToken by remember { mutableStateOf(0L) }
+
+    LaunchedEffect(combatLoadout, neutralGesturePreviewEnabled) {
         activeFlick = null
+        confirmedNeutralPreview = null
+    }
+    LaunchedEffect(confirmedNeutralPreview?.token) {
+        val current = confirmedNeutralPreview ?: return@LaunchedEffect
+        delay(NEUTRAL_PREVIEW_CONFIRMATION_MS)
+        if (confirmedNeutralPreview?.token == current.token) {
+            confirmedNeutralPreview = null
+        }
     }
     val labelSmallScaled = MaterialTheme.typography.labelSmall.copy(
         fontSize = (11f * textScaleFactor).sp
@@ -340,7 +378,36 @@ fun GameHud(
                     val flick = activeFlick?.takeIf {
                         combatLoadout == null || combatLoadout.isEquipped(it.element)
                     }
-                    if (flick != null) {
+                    val activeConfirmedPreview = if (neutralGesturePreviewEnabled) confirmedNeutralPreview else null
+                    if (flick != null && neutralGesturePreviewEnabled && flick.element == ElementType.NEUTRAL) {
+                        val ability = NeutralGestureMapping.abilityFor(flick.gesture)
+                        Surface(
+                            shape = CutCornerShape(6.dp),
+                            color = ObsidianVoid.copy(alpha = 0.92f),
+                            border = BorderStroke(1.5.dp, NeutralGrayReadyBorder),
+                            modifier = Modifier.testTag("neutral_preview_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = neutralGestureDirectionLabel(flick.gesture),
+                                    style = labelSmallScaled,
+                                    color = NeutralGrayReadyBorder,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = ability.displayName,
+                                    style = labelSmallScaled,
+                                    color = ParchmentInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    } else if (flick != null) {
                         val spec = SpellCatalog.get(flick.element, flick.tier)
                         val cdRem = frame.elementCooldowns[flick.element] ?: 0f
                         val strongLocked = flick.tier == SpellTier.STRONG && flick.element !in frame.unlockedStrongElements
@@ -382,18 +449,56 @@ fun GameHud(
                                 )
                             }
                         }
+                    } else if (activeConfirmedPreview != null) {
+                        Surface(
+                            shape = CutCornerShape(6.dp),
+                            color = ObsidianVoid.copy(alpha = 0.92f),
+                            border = BorderStroke(1.5.dp, BurnishedGold),
+                            modifier = Modifier.testTag("neutral_preview_confirmation")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "✓ ${activeConfirmedPreview.ability.displayName}",
+                                    style = labelSmallScaled,
+                                    color = BurnishedGold,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = "Preview",
+                                    style = labelSmallScaled,
+                                    color = MutedSteel,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     } else {
                         Surface(
                             shape = CutCornerShape(4.dp),
                             color = ObsidianSurface.copy(alpha = 0.78f),
-                            border = BorderStroke(1.dp, SlateBorder.copy(alpha = 0.8f))
+                            border = BorderStroke(1.dp, SlateBorder.copy(alpha = 0.8f)),
+                            modifier = if (neutralGesturePreviewEnabled) {
+                                Modifier.testTag("neutral_preview_hint")
+                            } else {
+                                Modifier
+                            }
                         ) {
                             Text(
-                                text = "TAP MID · ▲ FAR · ▼ CLOSE",
+                                text = if (neutralGesturePreviewEnabled) {
+                                    "TAP Strike · ▲ Slingshot · ▼ Composure"
+                                } else {
+                                    "TAP MID · ▲ FAR · ▼ CLOSE"
+                                },
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = (9f * textScaleFactor).sp
                                 ),
                                 color = MutedSteel,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                             )
                         }
@@ -408,10 +513,20 @@ fun GameHud(
                             onFlickChanged = { next ->
                                 activeFlick = next
                                 if (next != null) {
-                                    onSelectElement(next.element)
+                                    confirmedNeutralPreview = null
+                                    if (!neutralGesturePreviewEnabled) {
+                                        onSelectElement(next.element)
+                                    }
                                 }
                             },
-                            onCastSpell = onCastSpell
+                            onCastSpell = onCastSpell,
+                            neutralGesturePreviewEnabled = neutralGesturePreviewEnabled,
+                            onNeutralPreviewRelease = { ability ->
+                                val token = nextPreviewToken + 1L
+                                nextPreviewToken = token
+                                confirmedNeutralPreview = ConfirmedNeutralPreview(ability, token)
+                                onNeutralPreviewAbility(ability)
+                            }
                         )
                     } else {
                         CompassSpellPad(
@@ -579,7 +694,9 @@ private fun PyramidSpellPad(
     activeFlick: ActiveFlickState?,
     textScaleFactor: Float,
     onFlickChanged: (ActiveFlickState?) -> Unit,
-    onCastSpell: (ElementType, SpellTier) -> Unit
+    onCastSpell: (ElementType, SpellTier) -> Unit,
+    neutralGesturePreviewEnabled: Boolean = false,
+    onNeutralPreviewRelease: (NeutralAbility) -> Unit = {}
 ) {
     val keyWidth = 56.dp
     val keyHeight = 52.dp
@@ -604,6 +721,8 @@ private fun PyramidSpellPad(
                 textScaleFactor = textScaleFactor,
                 onFlickChanged = onFlickChanged,
                 onCastSpell = onCastSpell,
+                neutralGesturePreviewEnabled = neutralGesturePreviewEnabled,
+                onNeutralPreviewRelease = onNeutralPreviewRelease,
                 modifier = Modifier.size(keyWidth, keyHeight)
             )
             Spacer(modifier = Modifier.size(keyWidth, keyHeight))
@@ -622,6 +741,8 @@ private fun PyramidSpellPad(
                 textScaleFactor = textScaleFactor,
                 onFlickChanged = onFlickChanged,
                 onCastSpell = onCastSpell,
+                neutralGesturePreviewEnabled = neutralGesturePreviewEnabled,
+                onNeutralPreviewRelease = onNeutralPreviewRelease,
                 modifier = Modifier.size(keyWidth, keyHeight)
             )
             PyramidSlotCell(
@@ -632,6 +753,8 @@ private fun PyramidSpellPad(
                 textScaleFactor = textScaleFactor,
                 onFlickChanged = onFlickChanged,
                 onCastSpell = onCastSpell,
+                neutralGesturePreviewEnabled = neutralGesturePreviewEnabled,
+                onNeutralPreviewRelease = onNeutralPreviewRelease,
                 modifier = Modifier.size(keyWidth, keyHeight)
             )
             PyramidSlotCell(
@@ -642,6 +765,8 @@ private fun PyramidSpellPad(
                 textScaleFactor = textScaleFactor,
                 onFlickChanged = onFlickChanged,
                 onCastSpell = onCastSpell,
+                neutralGesturePreviewEnabled = neutralGesturePreviewEnabled,
+                onNeutralPreviewRelease = onNeutralPreviewRelease,
                 modifier = Modifier.size(keyWidth, keyHeight)
             )
         }
@@ -657,7 +782,9 @@ private fun PyramidSlotCell(
     textScaleFactor: Float,
     onFlickChanged: (ActiveFlickState?) -> Unit,
     onCastSpell: (ElementType, SpellTier) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    neutralGesturePreviewEnabled: Boolean = false,
+    onNeutralPreviewRelease: (NeutralAbility) -> Unit = {}
 ) {
     val element = if (loadout.isSlotUnlocked(slot)) loadout.equippedIn(slot) else null
     if (element == null) {
@@ -672,7 +799,9 @@ private fun PyramidSlotCell(
                 onFlickChanged = onFlickChanged,
                 onCastSpell = onCastSpell,
                 modifier = Modifier.fillMaxSize(),
-                gestureKey = slot to element
+                gestureKey = slot to element,
+                isNeutralPreview = neutralGesturePreviewEnabled && element == ElementType.NEUTRAL,
+                onNeutralPreviewRelease = onNeutralPreviewRelease
             )
         }
     }
@@ -687,7 +816,9 @@ private fun CompassElementKey(
     onFlickChanged: (ActiveFlickState?) -> Unit,
     onCastSpell: (ElementType, SpellTier) -> Unit,
     modifier: Modifier = Modifier,
-    gestureKey: Any = element
+    gestureKey: Any = element,
+    isNeutralPreview: Boolean = false,
+    onNeutralPreviewRelease: (NeutralAbility) -> Unit = {}
 ) {
     val remainingCd = frame.elementCooldowns[element] ?: 0f
     val totalCd = (frame.elementCooldownMax[element] ?: 1f).coerceAtLeast(0.01f)
@@ -708,7 +839,7 @@ private fun CompassElementKey(
         element.composeColor
     }
     val borderColor = when {
-        isActiveKey && isUsable -> ParchmentInk
+        isActiveKey && (isUsable || isNeutralPreview) -> ParchmentInk
         isUsable -> readyBorderColor
         else -> CooldownDisabledBorder
     }
@@ -718,6 +849,8 @@ private fun CompassElementKey(
     val currentStrongUnlocked by rememberUpdatedState(strongUnlocked)
     val currentOnCast by rememberUpdatedState(onCastSpell)
     val currentOnFlickChanged by rememberUpdatedState(onFlickChanged)
+    val currentIsNeutralPreview by rememberUpdatedState(isNeutralPreview)
+    val currentOnNeutralPreviewRelease by rememberUpdatedState(onNeutralPreviewRelease)
 
     val shape = CutCornerShape(9.dp)
     Surface(
@@ -727,30 +860,34 @@ private fun CompassElementKey(
         modifier = modifier
             .clip(shape)
             .testTag("element_flick_${element.name}")
-            .pointerInput(gestureKey) {
+            .pointerInput(gestureKey, isNeutralPreview) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val startY = down.position.y
-                    var resolvedTier = SpellTier.MEDIUM
+                    var resolvedGesture = CombatKeyGesture.TAP
                     var released = false
                     try {
-                        currentOnFlickChanged(ActiveFlickState(element, resolvedTier))
+                        currentOnFlickChanged(ActiveFlickState(element, resolvedGesture))
                         while (!released) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             val dy = change.position.y - startY
-                            val nextTier = when {
-                                dy <= -thresholdPx -> SpellTier.STRONG
-                                dy >= thresholdPx -> SpellTier.FAST
-                                else -> SpellTier.MEDIUM
+                            val nextGesture = when {
+                                dy <= -thresholdPx -> CombatKeyGesture.FLICK_UP
+                                dy >= thresholdPx -> CombatKeyGesture.FLICK_DOWN
+                                else -> CombatKeyGesture.TAP
                             }
-                            if (nextTier != resolvedTier) {
-                                resolvedTier = nextTier
-                                currentOnFlickChanged(ActiveFlickState(element, resolvedTier))
+                            if (nextGesture != resolvedGesture) {
+                                resolvedGesture = nextGesture
+                                currentOnFlickChanged(ActiveFlickState(element, resolvedGesture))
                             }
                             if (!change.pressed) {
-                                released = true
-                                change.consume()
+                                if (!change.isConsumed) {
+                                    released = true
+                                    change.consume()
+                                } else {
+                                    break
+                                }
                             } else if (abs(dy) > 4f) {
                                 change.consume()
                             }
@@ -759,9 +896,15 @@ private fun CompassElementKey(
                         currentOnFlickChanged(null)
                     }
 
-                    if (released && currentUsable) {
-                        if (resolvedTier != SpellTier.STRONG || currentStrongUnlocked) {
-                            currentOnCast(element, resolvedTier)
+                    if (released) {
+                        if (currentIsNeutralPreview) {
+                            val ability = NeutralGestureMapping.abilityFor(resolvedGesture)
+                            currentOnNeutralPreviewRelease(ability)
+                        } else if (currentUsable) {
+                            val resolvedTier = gestureToLegacyTier(resolvedGesture)
+                            if (resolvedTier != SpellTier.STRONG || currentStrongUnlocked) {
+                                currentOnCast(element, resolvedTier)
+                            }
                         }
                     }
                 }
@@ -798,7 +941,8 @@ private fun CompassElementKey(
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.height(1.dp))
-                if (isCoolingDown) {
+                val activeGesture = activeFlick?.takeIf { it.element == element }?.gesture
+                if (isCoolingDown && !(isNeutralPreview && activeGesture != null)) {
                     Surface(
                         shape = CutCornerShape(3.dp),
                         color = ObsidianVoid.copy(alpha = 0.72f)
@@ -812,13 +956,16 @@ private fun CompassElementKey(
                         )
                     }
                 } else {
-                    val activeTier = activeFlick?.takeIf { it.element == element }?.tier
                     Text(
-                        text = if (activeTier != null) {
-                            when (activeTier) {
-                                SpellTier.STRONG -> if (strongUnlocked) "▲ FAR" else "▲ LOCK"
-                                SpellTier.MEDIUM -> "● MID"
-                                SpellTier.FAST -> "▼ CLS"
+                        text = if (activeGesture != null) {
+                            if (isNeutralPreview) {
+                                NeutralGestureMapping.abilityFor(activeGesture).shortPreviewLabel
+                            } else {
+                                when (gestureToLegacyTier(activeGesture)) {
+                                    SpellTier.STRONG -> if (strongUnlocked) "▲ FAR" else "▲ LOCK"
+                                    SpellTier.MEDIUM -> "● MID"
+                                    SpellTier.FAST -> "▼ CLS"
+                                }
                             }
                         } else {
                             element.shortCode

@@ -187,7 +187,8 @@ class PyramidCombatHudTest {
                     onCastSpell = { _, _ -> },
                     onInteract = {},
                     onOpenMenu = {},
-                    combatLoadout = preset.loadout
+                    combatLoadout = preset.loadout,
+                    neutralGesturePreviewEnabled = preset.isNeutralGesturePreview
                 )
             }
         }
@@ -202,9 +203,14 @@ class PyramidCombatHudTest {
         for (p in pyramidPresets) {
             preset = p
             composeRule.waitForIdle()
+            val expectedHint = if (p.isNeutralGesturePreview) {
+                "TAP Strike · ▲ Slingshot · ▼ Composure"
+            } else {
+                "TAP MID · ▲ FAR · ▼ CLOSE"
+            }
             val centerBounds = boundsOf("combat_slot_CENTER")
             val padBounds = boundsOf("pyramid_spell_pad")
-            val hintBounds = composeRule.onNodeWithText("TAP MID · ▲ FAR · ▼ CLOSE").fetchSemanticsNode().boundsInRoot
+            val hintBounds = composeRule.onNodeWithText(expectedHint).fetchSemanticsNode().boundsInRoot
 
             assertEquals("${p.name} center bottom", expectedBottomY, centerBounds.bottom, 1f)
             assertEquals("${p.name} pad bottom", expectedBottomY, padBounds.bottom, 1f)
