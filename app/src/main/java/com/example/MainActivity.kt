@@ -145,8 +145,11 @@ private fun GameSessionScreen(defaultHeroName: String) {
     DisposableEffect(billingManager, lifecycleOwner) {
         billingManager.start()
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                billingManager.refreshCatalogAndPurchases()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> billingManager.refreshCatalogAndPurchases()
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP -> viewModel.clearMoveInput()
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -261,7 +264,8 @@ private fun GameSessionScreen(defaultHeroName: String) {
                                 BuildConfig.DEBUG &&
                                     activeCombatPadPreset.isNeutralGesturePreview &&
                                     viewModel.triggerNeutralAbility(ability)
-                            }
+                            },
+                            inputEnabled = activeModal == null
                         )
 
                         val modal = activeModal
@@ -288,6 +292,7 @@ private fun GameSessionScreen(defaultHeroName: String) {
                                 selectedCombatPadPreset = activeCombatPadPreset,
                                 onSelectCombatPadPreset = { next ->
                                     if (BuildConfig.DEBUG) {
+                                        viewModel.clearMoveInput()
                                         combatPadPreset = next
                                         viewModel.setDebugTrainingRoomEnabled(
                                             isDebugTrainingRoomEnabled(next, BuildConfig.DEBUG)
@@ -302,6 +307,7 @@ private fun GameSessionScreen(defaultHeroName: String) {
                                     }
                                 },
                                 activeTrainingEncounter = frame.activeTrainingEncounter,
+                                trainingProgression = frame.trainingProgression,
                                 onSelectTrainingEncounter = { encounter ->
                                     if (BuildConfig.DEBUG) {
                                         viewModel.selectTrainingEncounter(encounter)

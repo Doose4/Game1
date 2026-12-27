@@ -102,7 +102,8 @@ fun GameModalOverlay(
     selectedCombatPadPreset: CombatPadPreset = CombatPadPreset.LEGACY_CAMPAIGN,
     onSelectCombatPadPreset: (CombatPadPreset) -> Unit = {},
     activeTrainingEncounter: TrainingEncounter = TrainingEncounter.TRAINING_TARGET,
-    onSelectTrainingEncounter: (TrainingEncounter) -> Unit = {}
+    onSelectTrainingEncounter: (TrainingEncounter) -> Unit = {},
+    trainingProgression: com.example.game.TrainingProgressionSummary? = null
 ) {
     BackHandler(onBack = onDismiss)
 
@@ -156,6 +157,7 @@ fun GameModalOverlay(
 
             GameModal.TrainingEncounterSelector -> TrainingEncounterSelectorCard(
                 selectedEncounter = activeTrainingEncounter,
+                trainingProgression = trainingProgression,
                 textScaleFactor = textScaleFactor,
                 onSelectEncounter = onSelectTrainingEncounter,
                 onCancel = onDismiss
@@ -1050,6 +1052,7 @@ internal fun buildOrderedCompassZones(availableZones: List<ZoneDefinition>): Lis
 @Composable
 private fun TrainingEncounterSelectorCard(
     selectedEncounter: TrainingEncounter,
+    trainingProgression: com.example.game.TrainingProgressionSummary?,
     textScaleFactor: Float,
     onSelectEncounter: (TrainingEncounter) -> Unit,
     onCancel: () -> Unit
@@ -1140,6 +1143,56 @@ private fun TrainingEncounterSelectorCard(
                                 color = BurnishedGold
                             )
                         }
+                    }
+                }
+            }
+
+            if (trainingProgression != null) {
+                Surface(
+                    shape = CutCornerShape(8.dp),
+                    color = ObsidianVoid.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, SlateBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("training_progression_summary")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val waveStatus = if (trainingProgression.isComplete) {
+                            "Sequence Complete"
+                        } else {
+                            "Wave ${trainingProgression.waveNumber}/${trainingProgression.totalWaves}"
+                        }
+                        Text(
+                            text = "Opening Progression · $waveStatus",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = (12f * textScaleFactor).sp
+                            ),
+                            color = BurnishedGold
+                        )
+                        Text(
+                            text = "Char Lv ${trainingProgression.characterLevel} · ${trainingProgression.characterTotalXpWhole} XP  |  Neutral Lv ${trainingProgression.neutralLevel} · ${trainingProgression.neutralTotalXpWhole} XP",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = (11f * textScaleFactor).sp
+                            ),
+                            color = ParchmentInk
+                        )
+                        Text(
+                            text = "HP ${trainingProgression.currentHp}/${trainingProgression.maxHp} · Def ${trainingProgression.defenseFormatted} · Close ${trainingProgression.closeAttackFormatted} · Far ${trainingProgression.farAttackFormatted}",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = (11f * textScaleFactor).sp
+                            ),
+                            color = ParchmentInk
+                        )
+                        Text(
+                            text = "Training HP ${trainingProgression.hpTraining} · Def ${trainingProgression.defenseTraining} · Close ${trainingProgression.closeTraining} · Far ${trainingProgression.farTraining} (Total ${trainingProgression.totalTrainingPoints})",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = (11f * textScaleFactor).sp
+                            ),
+                            color = MutedSteel
+                        )
                     }
                 }
             }

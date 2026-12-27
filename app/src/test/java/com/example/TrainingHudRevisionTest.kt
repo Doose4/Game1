@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -216,12 +217,158 @@ class TrainingHudRevisionTest {
         composeRule.onNodeWithTag("training_encounter_ONE_RAT").assertIsDisplayed()
         composeRule.onNodeWithTag("training_encounter_TWO_RATS").assertIsDisplayed()
         composeRule.onNodeWithTag("training_encounter_WOLF").assertIsDisplayed()
+        composeRule.onNodeWithTag("training_encounter_OPENING_SEQUENCE").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Active").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithTag("training_progression_summary").fetchSemanticsNodes().isEmpty())
 
-        composeRule.onNodeWithTag("training_encounter_WOLF").performClick()
+        composeRule.onNodeWithTag("training_encounter_WOLF").performScrollTo().performClick()
         assertEquals(TrainingEncounter.WOLF, selected)
 
-        composeRule.onNodeWithTag("training_encounter_cancel").performClick()
+        composeRule.onNodeWithTag("training_encounter_cancel").performScrollTo().performClick()
         assertTrue(dismissed)
+    }
+
+    @Test
+    fun encounterSelectorModal_rendersReadOnlyOpeningSequenceProgressionSummary() {
+        val summary = com.example.game.TrainingProgressionSummary(
+            waveNumber = 3,
+            totalWaves = 3,
+            isComplete = true,
+            characterLevel = 1,
+            characterTotalXpWhole = 110L,
+            characterXpProgress = 0.05f,
+            neutralLevel = 2,
+            neutralTotalXpWhole = 320L,
+            currentHp = 14,
+            maxHp = 14,
+            defenseFormatted = "11.20",
+            closeAttackFormatted = "11.20",
+            farAttackFormatted = "11.20",
+            hpTraining = 3L,
+            defenseTraining = 0L,
+            closeTraining = 1L,
+            farTraining = 0L,
+            totalTrainingPoints = 4L,
+            xpLevelUpEventId = 1L
+        )
+        composeRule.setContent {
+            VeiledCompassTheme {
+                GameModalOverlay(
+                    modal = GameModal.TrainingEncounterSelector,
+                    save = CampaignSave(),
+                    userSettings = UserSettings(),
+                    upgradeCostFn = { 0 },
+                    onPurchaseUpgrade = {},
+                    onFastTravel = {},
+                    onUpdateSfxVolume = {},
+                    onUpdateTextScale = {},
+                    onUpdateKitingAutoAim = {},
+                    onResetCampaign = {},
+                    onDismiss = {},
+                    activeTrainingEncounter = TrainingEncounter.OPENING_SEQUENCE,
+                    trainingProgression = summary
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("training_progression_summary").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Opening Progression · Sequence Complete").assertIsDisplayed()
+        composeRule.onNodeWithText("Char Lv 1 · 110 XP  |  Neutral Lv 2 · 320 XP").assertIsDisplayed()
+        composeRule.onNodeWithText("HP 14/14 · Def 11.20 · Close 11.20 · Far 11.20").assertIsDisplayed()
+        composeRule.onNodeWithText("Training HP 3 · Def 0 · Close 1 · Far 0 (Total 4)").assertIsDisplayed()
+    }
+
+    @Test
+    fun trainingHud_displaysNonblockingLevelUpNoticeWithoutHealingAndUpdatesXpBar() {
+        val summary = com.example.game.TrainingProgressionSummary(
+            waveNumber = 3,
+            totalWaves = 3,
+            isComplete = true,
+            characterLevel = 1,
+            characterTotalXpWhole = 110L,
+            characterXpProgress = 0.05f,
+            neutralLevel = 2,
+            neutralTotalXpWhole = 320L,
+            currentHp = 14,
+            maxHp = 14,
+            defenseFormatted = "11.20",
+            closeAttackFormatted = "11.20",
+            farAttackFormatted = "11.20",
+            hpTraining = 3L,
+            defenseTraining = 0L,
+            closeTraining = 1L,
+            farTraining = 0L,
+            totalTrainingPoints = 4L,
+            xpLevelUpEventId = 1L
+        )
+        val frame = trainingFrame(trainingHp = 14).copy(
+            trainingPlayerMaxHp = 14,
+            activeTrainingEncounter = TrainingEncounter.OPENING_SEQUENCE,
+            trainingProgression = summary,
+            levelUpNoticeText = "Level 1! HP +4 · Def +3.20 · Close +3.20 · Far +3.20",
+            neutralLevelUpNoticeText = "Neutral Lv 2",
+            xpLevelUpEventId = 1L
+        )
+        composeRule.setContent {
+            VeiledCompassTheme {
+                GameHud(
+                    frame = frame,
+                    save = CampaignSave(aetherShards = 42),
+                    onMoveInput = {},
+                    onSelectElement = {},
+                    onCastSpell = { _, _ -> },
+                    onInteract = {},
+                    onOpenMenu = {},
+                    combatLoadout = CombatLoadout.initial(),
+                    neutralGesturePreviewEnabled = true,
+                    onNeutralAbilityActivate = { true }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("level_up_notification").assertIsDisplayed()
+        composeRule.onNodeWithText("Level 1! HP +4 · Def +3.20 · Close +3.20 · Far +3.20").assertIsDisplayed()
+        composeRule.onNodeWithText("Neutral Lv 2").assertIsDisplayed()
+        // Must never display healing amount.
+        assertTrue(composeRule.onAllNodesWithText("heal", substring = true, ignoreCase = true).fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithTag("vertical_status_bar_xp_fill").assertIsDisplayed().assertWidthIsEqualTo(8.dp)
+        composeRule.onNodeWithTag("vertical_status_bar_hp_fill").assertIsDisplayed().assertWidthIsEqualTo(24.dp)
+    }
+
+    @Test
+    fun verticalStatusBar_triggersGoldGlowOnLevelUpEventIncrement() {
+        val eventIdState = androidx.compose.runtime.mutableLongStateOf(0L)
+        val xpState = androidx.compose.runtime.mutableFloatStateOf(0.30f)
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            VeiledCompassTheme {
+                VerticalStatusBar(
+                    currentHp = 10,
+                    maxHp = 10,
+                    xpFraction = xpState.floatValue,
+                    xpLevelUpEventId = eventIdState.longValue,
+                    modifier = Modifier.height(220.dp)
+                )
+            }
+        }
+
+        assertTrue(composeRule.onAllNodesWithTag("vertical_status_bar_xp_glow").fetchSemanticsNodes().isEmpty())
+
+        composeRule.runOnIdle {
+            androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+                xpState.floatValue = 0.05f
+                eventIdState.longValue = 1L
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(160L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vertical_status_bar_xp_glow").assertIsDisplayed()
+        composeRule.onNodeWithTag("vertical_status_bar_hp_fill").assertIsDisplayed()
+
+        // After animation completes, glow clears and carried-over XP remains displayed.
+        composeRule.mainClock.advanceTimeBy(900L)
+        composeRule.waitForIdle()
+        assertTrue(composeRule.onAllNodesWithTag("vertical_status_bar_xp_glow").fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithTag("vertical_status_bar_xp_fill").assertIsDisplayed()
     }
 }

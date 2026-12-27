@@ -225,7 +225,8 @@ data class EnemyEntity(
     val isMiniBoss: Boolean = archetype?.isMiniBoss ?: false,
     val isBoss: Boolean = archetype?.isBoss ?: false,
     val isTrainingTarget: Boolean = false,
-    val isTrainingEnemy: Boolean = false
+    val isTrainingEnemy: Boolean = false,
+    val trainingTrackTimerSec: Float = 0f
 )
 
 enum class ProjectileVisual {
@@ -280,7 +281,8 @@ data class GroundEffectEntity(
     val statusEffect: SpellStatusEffect = SpellStatusEffect.NONE,
     val triggered: Boolean = false,
     val length: Float = 0f,
-    val width: Float = 0f
+    val width: Float = 0f,
+    val ownerEnemyId: Int? = null
 )
 
 data class FloatingText(

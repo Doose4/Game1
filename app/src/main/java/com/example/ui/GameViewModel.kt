@@ -287,6 +287,10 @@ class GameViewModel(
         engine?.setMoveInput(input)
     }
 
+    fun clearMoveInput() {
+        engine?.setMoveInput(Vec2.Zero)
+    }
+
     fun selectElement(element: ElementType) {
         engine?.selectElement(element)
         _worldFrame.value = engine?.snapshot()

@@ -41,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +57,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -147,7 +151,8 @@ fun GameHud(
     combatLoadout: CombatLoadout? = null,
     neutralGesturePreviewEnabled: Boolean = false,
     onNeutralPreviewAbility: (NeutralAbility) -> Unit = {},
-    onNeutralAbilityActivate: ((NeutralAbility) -> Boolean)? = null
+    onNeutralAbilityActivate: ((NeutralAbility) -> Boolean)? = null,
+    inputEnabled: Boolean = true
 ) {
     val isNeutralLiveCombat = neutralGesturePreviewEnabled &&
         frame.isLiveNeutralCombatActive &&
@@ -230,7 +235,8 @@ fun GameHud(
                     VerticalStatusBar(
                         currentHp = frame.trainingPlayerHp,
                         maxHp = frame.trainingPlayerMaxHp,
-                        xpFraction = 0f,
+                        xpFraction = frame.trainingProgression?.characterXpProgress ?: 0f,
+                        xpLevelUpEventId = frame.xpLevelUpEventId,
                         tempHp = 0,
                         showNumericHp = false,
                         alpha = trainingAlpha,
@@ -396,6 +402,47 @@ fun GameHud(
                         )
                     }
                 }
+
+                // Nonblocking Level-Up Notification (stat gains only — no healing amount)
+                val showLevelUpNotice = (frame.levelUpNoticeText != null || frame.neutralLevelUpNoticeText != null) &&
+                    !frame.isDefeatOverlayActive
+                AnimatedVisibility(
+                    visible = showLevelUpNotice,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    Surface(
+                        shape = CutCornerShape(6.dp),
+                        color = ObsidianVoid.copy(alpha = 0.90f),
+                        border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.85f)),
+                        modifier = Modifier.testTag("level_up_notification")
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            val charNotice = frame.levelUpNoticeText
+                            if (charNotice != null) {
+                                Text(
+                                    text = charNotice,
+                                    style = labelLargeScaled,
+                                    color = BurnishedGold,
+                                    modifier = Modifier.testTag("level_up_character_line")
+                                )
+                            }
+                            val neutralNotice = frame.neutralLevelUpNoticeText
+                            if (neutralNotice != null) {
+                                Text(
+                                    text = neutralNotice,
+                                    style = labelSmallScaled,
+                                    color = ParchmentInk,
+                                    modifier = Modifier.testTag("level_up_neutral_line")
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // CONTEXTUAL INTERACT BUTTON (Bottom-Center, clear of Joystick & Compass)
@@ -438,6 +485,7 @@ fun GameHud(
                 VirtualJoystick(
                     accentColor = frame.selectedElement.composeColor,
                     onVectorChanged = onMoveInput,
+                    inputEnabled = inputEnabled && !frame.isDefeatOverlayActive,
                     modifier = Modifier.padding(start = 2.dp, bottom = 6.dp)
                 )
 
@@ -1200,52 +1248,99 @@ private fun HudIconAction(
 private fun VirtualJoystick(
     accentColor: Color,
     onVectorChanged: (Vec2) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    inputEnabled: Boolean = true
 ) {
     var knobOffset by remember { mutableStateOf(Offset.Zero) }
     val currentOnVectorChanged by rememberUpdatedState(onVectorChanged)
+    val currentInputEnabled by rememberUpdatedState(inputEnabled)
+
+    LaunchedEffect(inputEnabled) {
+        if (!inputEnabled) {
+            knobOffset = Offset.Zero
+            currentOnVectorChanged(Vec2.Zero)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            knobOffset = Offset.Zero
+            currentOnVectorChanged(Vec2.Zero)
+        }
+    }
 
     Box(
         modifier = modifier
             .size(128.dp)
+            .testTag("virtual_joystick")
             .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
+                var activePointerId: PointerId? = null
+
+                fun resetJoystick() {
+                    activePointerId = null
+                    knobOffset = Offset.Zero
+                    currentOnVectorChanged(Vec2.Zero)
+                }
+
+                fun applyPointerPos(pos: Offset) {
                     val center = Offset(size.width / 2f, size.height / 2f)
                     val maxRadiusPx = (size.width * 0.40f).coerceAtLeast(24f)
+                    val delta = pos - center
+                    val dist = hypot(delta.x, delta.y)
+                    val clamped = if (dist > maxRadiusPx) delta * (maxRadiusPx / dist) else delta
+                    knobOffset = clamped
 
-                    fun applyPointerPos(pos: Offset) {
-                        val delta = pos - center
-                        val dist = hypot(delta.x, delta.y)
-                        val clamped = if (dist > maxRadiusPx) delta * (maxRadiusPx / dist) else delta
-                        knobOffset = clamped
-
-                        val rawNorm = (dist / maxRadiusPx).coerceIn(0f, 1f)
-                        if (rawNorm < 0.12f || dist < 1f) {
-                            currentOnVectorChanged(Vec2.Zero)
-                        } else {
-                            val scaledMag = ((rawNorm - 0.12f) / 0.58f).coerceIn(0f, 1f)
-                            currentOnVectorChanged(Vec2((delta.x / dist) * scaledMag, (delta.y / dist) * scaledMag))
-                        }
-                    }
-
-                    try {
-                        down.consume()
-                        applyPointerPos(down.position)
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) {
-                                change.consume()
-                                break
-                            }
-                            change.consume()
-                            applyPointerPos(change.position)
-                        }
-                    } finally {
-                        knobOffset = Offset.Zero
+                    val rawNorm = (dist / maxRadiusPx).coerceIn(0f, 1f)
+                    if (rawNorm < 0.12f || dist < 1f) {
                         currentOnVectorChanged(Vec2.Zero)
+                    } else {
+                        val scaledMag = ((rawNorm - 0.12f) / 0.58f).coerceIn(0f, 1f)
+                        currentOnVectorChanged(
+                            Vec2((delta.x / dist) * scaledMag, (delta.y / dist) * scaledMag)
+                        )
                     }
+                }
+
+                try {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(pass = PointerEventPass.Main)
+                            if (!currentInputEnabled) {
+                                if (activePointerId != null) {
+                                    resetJoystick()
+                                }
+                                continue
+                            }
+
+                            val currentId = activePointerId
+                            if (currentId != null) {
+                                val current = event.changes.firstOrNull { it.id == currentId }
+                                if (current == null || !current.pressed) {
+                                    if (current != null && !current.isConsumed) {
+                                        current.consume()
+                                    }
+                                    resetJoystick()
+                                    // Immediately fall through without awaitAllPointersUp so
+                                    // a back-to-back touch in the same frame reacquires at once.
+                                } else if (current.isConsumed) {
+                                    resetJoystick()
+                                } else {
+                                    current.consume()
+                                    applyPointerPos(current.position)
+                                    continue
+                                }
+                            }
+
+                            val newDown = event.changes.firstOrNull { it.changedToDownIgnoreConsumed() }
+                            if (newDown != null) {
+                                activePointerId = newDown.id
+                                newDown.consume()
+                                applyPointerPos(newDown.position)
+                            }
+                        }
+                    }
+                } finally {
+                    resetJoystick()
                 }
             }
     ) {

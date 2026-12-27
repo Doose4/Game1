@@ -53,7 +53,11 @@ data class GameWorldFrame(
     val trainingPlayerMaxHp: Int = DebugTrainingRoom.TRAINING_PLAYER_MAX_HP,
     val activeTrainingEncounter: TrainingEncounter = TrainingEncounter.TRAINING_TARGET,
     val trainingDefeatResetSec: Float = 0f,
-    val isTrainingEncounterComplete: Boolean = false
+    val isTrainingEncounterComplete: Boolean = false,
+    val trainingProgression: TrainingProgressionSummary? = null,
+    val levelUpNoticeText: String? = null,
+    val neutralLevelUpNoticeText: String? = null,
+    val xpLevelUpEventId: Long = 0L
 )
 
 sealed interface EngineEvent {
@@ -142,9 +146,15 @@ class GameEngine @JvmOverloads constructor(
     private var composureRemainingSec: Float = 0f
     private var activeTrainingEncounter: TrainingEncounter = TrainingEncounter.TRAINING_TARGET
     private var trainingPlayerHp: Int = DebugTrainingRoom.TRAINING_PLAYER_MAX_HP
-    private val trainingPlayerMaxHp: Int = DebugTrainingRoom.TRAINING_PLAYER_MAX_HP
+    private var trainingPlayerMaxHp: Int = DebugTrainingRoom.TRAINING_PLAYER_MAX_HP
     private var trainingDefeatResetSec: Float = 0f
     private var trainingEncounterComplete: Boolean = false
+    private var trainingProgression: TrainingProgressionSession? = null
+    private var levelUpNoticeText: String? = null
+    private var neutralLevelUpNoticeText: String? = null
+    private var levelUpNoticeTimerSec: Float = 0f
+    private var lastXpLevelUpEventId: Long = 0L
+    private var pendingTrainingClearOnWaveEnd: Boolean = false
 
     init {
         loadZoneInternal(zone.id, zone.defaultSpawn)
@@ -168,6 +178,10 @@ class GameEngine @JvmOverloads constructor(
     }
 
     fun setMoveInput(input: Vec2) {
+        if (!input.x.isFinite() || !input.y.isFinite()) {
+            moveInput = Vec2.Zero
+            return
+        }
         if (defeatHoldRemainingSec > 0f || (isLiveNeutralCombatActive() && trainingDefeatResetSec > 0f)) {
             moveInput = Vec2.Zero
             return
@@ -200,16 +214,17 @@ class GameEngine @JvmOverloads constructor(
         debugTrainingRoomEnabled && zone.id == DebugTrainingRoom.ZONE_ID
 
     fun currentNeutralCombatStats(): PermanentCharacterStats {
-        if (composureRemainingSec <= 0f) return baseOpeningNeutralStats
-        return baseOpeningNeutralStats.copy(
+        val baseStats = trainingProgression?.permanentStats ?: baseOpeningNeutralStats
+        if (composureRemainingSec <= 0f) return baseStats
+        return baseStats.copy(
             defenseHundredths = DebugTrainingRoom.applyComposureBonusHundredths(
-                baseOpeningNeutralStats.defenseHundredths
+                baseStats.defenseHundredths
             ),
             closeAttackHundredths = DebugTrainingRoom.applyComposureBonusHundredths(
-                baseOpeningNeutralStats.closeAttackHundredths
+                baseStats.closeAttackHundredths
             ),
             farAttackHundredths = DebugTrainingRoom.applyComposureBonusHundredths(
-                baseOpeningNeutralStats.farAttackHundredths
+                baseStats.farAttackHundredths
             )
         )
     }
@@ -291,7 +306,9 @@ class GameEngine @JvmOverloads constructor(
                 abilityPower = DebugTrainingRoom.STRIKE_POWER,
                 events = queuedEvents
             )
+            if (pendingTrainingClearOnWaveEnd) break
         }
+        flushPendingTrainingClear()
         return true
     }
 
@@ -334,11 +351,41 @@ class GameEngine @JvmOverloads constructor(
     fun selectTrainingEncounter(encounter: TrainingEncounter): Boolean {
         if (!isLiveNeutralCombatActive()) return false
         activeTrainingEncounter = encounter
-        resetActiveTrainingEncounter(bannerText = "${encounter.displayName} ready.")
+        val banner = if (encounter == TrainingEncounter.OPENING_SEQUENCE) {
+            TrainingProgressionSession.OPENING_WAVES.first().label
+        } else {
+            "${encounter.displayName} ready."
+        }
+        resetActiveTrainingEncounter(bannerText = banner, preserveSequenceProgress = false)
         return true
     }
 
-    private fun resetActiveTrainingEncounter(bannerText: String) {
+    private fun spawnAndRegisterOpeningWave(session: TrainingProgressionSession) {
+        session.clearActiveEnemyTracking()
+        val spawns = TrainingCombat.spawnOpeningWave(session.waveIndex) { nextEntityId++ }
+        spawns.forEach { spawn ->
+            enemies += spawn.enemy
+            session.registerEnemy(spawn.enemy.id, spawn.slotKey, spawn.rewardSpec)
+        }
+    }
+
+    private fun clearLevelUpNotice() {
+        levelUpNoticeText = null
+        neutralLevelUpNoticeText = null
+        levelUpNoticeTimerSec = 0f
+    }
+
+    private fun flushPendingTrainingClear() {
+        if (!pendingTrainingClearOnWaveEnd) return
+        pendingTrainingClearOnWaveEnd = false
+        projectiles.clear()
+        groundEffects.removeAll { it.kind == GroundEffectKind.SPELL_TELEGRAPH }
+    }
+
+    private fun resetActiveTrainingEncounter(
+        bannerText: String,
+        preserveSequenceProgress: Boolean = false
+    ) {
         trainingTargetRespawnSec = 0f
         neutralCastLockSec = 0f
         globalCastLockSec = 0f
@@ -347,9 +394,9 @@ class GameEngine @JvmOverloads constructor(
         hasteBuffSec = 0f
         elementCooldowns.remove(ElementType.NEUTRAL)
         elementCooldownMax.remove(ElementType.NEUTRAL)
-        trainingPlayerHp = trainingPlayerMaxHp
         trainingDefeatResetSec = 0f
         trainingEncounterComplete = false
+        pendingTrainingClearOnWaveEnd = false
         moveInput = Vec2.Zero
         playerPos = clampToZoneShape(DebugTrainingRoom.DEFAULT_SPAWN)
         playerFacing = DebugTrainingRoom.INITIAL_FACING
@@ -357,7 +404,26 @@ class GameEngine @JvmOverloads constructor(
         groundEffects.clear()
         floatingTexts.clear()
         enemies.clear()
-        enemies += TrainingCombat.spawnEncounter(activeTrainingEncounter) { nextEntityId++ }
+
+        if (activeTrainingEncounter == TrainingEncounter.OPENING_SEQUENCE) {
+            val session = if (preserveSequenceProgress && trainingProgression != null) {
+                trainingProgression!!.also { it.clearInterWaveTimer() }
+            } else {
+                clearLevelUpNotice()
+                lastXpLevelUpEventId = 0L
+                TrainingProgressionSession().also { trainingProgression = it }
+            }
+            trainingPlayerMaxHp = session.maxHpWhole
+            trainingPlayerHp = trainingPlayerMaxHp
+            spawnAndRegisterOpeningWave(session)
+        } else {
+            trainingProgression = null
+            clearLevelUpNotice()
+            lastXpLevelUpEventId = 0L
+            trainingPlayerMaxHp = DebugTrainingRoom.TRAINING_PLAYER_MAX_HP
+            trainingPlayerHp = trainingPlayerMaxHp
+            enemies += TrainingCombat.spawnEncounter(activeTrainingEncounter) { nextEntityId++ }
+        }
         showBanner(bannerText, 2.2f)
     }
 
@@ -365,9 +431,14 @@ class GameEngine @JvmOverloads constructor(
         trainingTargetRespawnSec = 0f
         neutralCastLockSec = 0f
         composureRemainingSec = 0f
+        trainingProgression = null
+        clearLevelUpNotice()
+        lastXpLevelUpEventId = 0L
+        trainingPlayerMaxHp = DebugTrainingRoom.TRAINING_PLAYER_MAX_HP
         trainingPlayerHp = trainingPlayerMaxHp
         trainingDefeatResetSec = 0f
         trainingEncounterComplete = false
+        pendingTrainingClearOnWaveEnd = false
         activeTrainingEncounter = TrainingEncounter.TRAINING_TARGET
         elementCooldowns.remove(ElementType.NEUTRAL)
         elementCooldownMax.remove(ElementType.NEUTRAL)
@@ -767,13 +838,39 @@ class GameEngine @JvmOverloads constructor(
         if (composureRemainingSec > 0f) {
             composureRemainingSec = max(0f, composureRemainingSec - dt)
         }
+        if (levelUpNoticeTimerSec > 0f) {
+            levelUpNoticeTimerSec = max(0f, levelUpNoticeTimerSec - dt)
+            if (levelUpNoticeTimerSec <= 0f) {
+                levelUpNoticeText = null
+                neutralLevelUpNoticeText = null
+            }
+        }
         if (isLiveNeutralCombatActive() && trainingDefeatResetSec > 0f) {
             trainingDefeatResetSec = max(0f, trainingDefeatResetSec - dt)
             moveInput = Vec2.Zero
             if (trainingDefeatResetSec <= 0f) {
-                resetActiveTrainingEncounter(bannerText = "${activeTrainingEncounter.displayName} reset.")
+                val retrySession = trainingProgression
+                if (retrySession != null) {
+                    resetActiveTrainingEncounter(
+                        bannerText = "Retrying ${retrySession.currentWave.label}",
+                        preserveSequenceProgress = true
+                    )
+                } else {
+                    resetActiveTrainingEncounter(bannerText = "${activeTrainingEncounter.displayName} reset.")
+                }
             }
             return events
+        }
+        if (isLiveNeutralCombatActive()) {
+            val session = trainingProgression
+            if (session != null && session.interWaveTimerSec > 0f) {
+                if (session.tickInterWave(dt)) {
+                    projectiles.clear()
+                    groundEffects.removeAll { it.kind == GroundEffectKind.SPELL_TELEGRAPH }
+                    spawnAndRegisterOpeningWave(session)
+                    showBanner(session.currentWave.label, 2.2f)
+                }
+            }
         }
         if (isLiveNeutralCombatActive() && trainingTargetRespawnSec > 0f) {
             trainingTargetRespawnSec = max(0f, trainingTargetRespawnSec - dt)
@@ -868,6 +965,7 @@ class GameEngine @JvmOverloads constructor(
     private fun updateProjectiles(dt: Float, events: MutableList<EngineEvent>) {
         val toRemove = mutableListOf<Int>()
         for (i in projectiles.indices) {
+            if (pendingTrainingClearOnWaveEnd) break
             val p = projectiles[i]
             val delta = p.velocity * dt
             val traveled = delta.length()
@@ -907,6 +1005,7 @@ class GameEngine @JvmOverloads constructor(
                         abilityPower = p.neutralAbilityPower,
                         events = events
                     )
+                    if (pendingTrainingClearOnWaveEnd) break
                     toRemove += i
                     continue
                 }
@@ -970,8 +1069,14 @@ class GameEngine @JvmOverloads constructor(
             }
             projectiles[i] = updated
         }
-        for (idx in toRemove.sortedDescending()) {
-            projectiles.removeAt(idx)
+        if (pendingTrainingClearOnWaveEnd) {
+            flushPendingTrainingClear()
+        } else {
+            for (idx in toRemove.sortedDescending()) {
+                if (idx in projectiles.indices) {
+                    projectiles.removeAt(idx)
+                }
+            }
         }
     }
 
@@ -1269,7 +1374,9 @@ class GameEngine @JvmOverloads constructor(
                     val lockedEnemy = enemy.copy(
                         phase = EnemyAiPhase.WIND_UP,
                         phaseTimer = spec.windUpSec,
-                        targetPos = playerPos
+                        targetPos = playerPos,
+                        trainingTrackTimerSec = spec.windUpTrackingSec,
+                        attackCooldown = if (spec.intervalFromPrepStart) spec.attackIntervalSec else enemy.attackCooldown
                     )
                     enemy = lockedEnemy
                     groundEffects += GroundEffectEntity(
@@ -1281,7 +1388,8 @@ class GameEngine @JvmOverloads constructor(
                         remainingSec = spec.windUpSec,
                         totalSec = spec.windUpSec,
                         damage = 0,
-                        fromPlayer = false
+                        fromPlayer = false,
+                        ownerEnemyId = lockedEnemy.id
                     )
                 } else if (distToPlayer > spec.attackRange * 0.85f) {
                     val approachDir = TrainingCombat.computeApproachDirection(enemy, playerPos, enemies)
@@ -1293,6 +1401,22 @@ class GameEngine @JvmOverloads constructor(
             }
 
             EnemyAiPhase.WIND_UP -> {
+                if (enemy.trainingTrackTimerSec > 0f) {
+                    val nextTrack = max(0f, enemy.trainingTrackTimerSec - dt)
+                    val trackedDir = (playerPos - enemy.position).normalized()
+                    enemy = enemy.copy(
+                        targetPos = playerPos,
+                        facing = trackedDir,
+                        trainingTrackTimerSec = nextTrack
+                    )
+                    val updatedCenter = TrainingCombat.telegraphCenter(enemy, spec)
+                    for (gi in groundEffects.indices) {
+                        val eff = groundEffects[gi]
+                        if (eff.kind == GroundEffectKind.SPELL_TELEGRAPH && eff.ownerEnemyId == enemy.id) {
+                            groundEffects[gi] = eff.copy(position = updatedCenter)
+                        }
+                    }
+                }
                 val rem = enemy.phaseTimer - dt
                 if (rem <= 0f) {
                     val didHit = TrainingCombat.isPlayerInAttackHitZone(
@@ -1313,7 +1437,8 @@ class GameEngine @JvmOverloads constructor(
                     enemy = enemy.copy(
                         phase = EnemyAiPhase.RECOVER,
                         phaseTimer = spec.recoverySec,
-                        attackCooldown = spec.attackIntervalSec
+                        trainingTrackTimerSec = 0f,
+                        attackCooldown = if (spec.intervalFromPrepStart) enemy.attackCooldown else spec.attackIntervalSec
                     )
                 } else {
                     enemy = enemy.copy(phaseTimer = rem)
@@ -1366,7 +1491,12 @@ class GameEngine @JvmOverloads constructor(
             trainingDefeatResetSec = DebugTrainingRoom.TRAINING_DEFEAT_RESET_SEC
             moveInput = Vec2.Zero
             groundEffects.removeAll { it.kind == GroundEffectKind.SPELL_TELEGRAPH }
-            showBanner("Defeated — resetting encounter…", DebugTrainingRoom.TRAINING_DEFEAT_RESET_SEC)
+            val defeatBanner = if (trainingProgression != null) {
+                "Defeated — retrying wave…"
+            } else {
+                "Defeated — resetting encounter…"
+            }
+            showBanner(defeatBanner, DebugTrainingRoom.TRAINING_DEFEAT_RESET_SEC)
             events += EngineEvent.SoundTriggered(GameSoundEffect.DEFEAT)
         } else {
             events += EngineEvent.SoundTriggered(GameSoundEffect.PLAYER_HURT)
@@ -1562,12 +1692,14 @@ class GameEngine @JvmOverloads constructor(
         } else {
             DebugTrainingRoom.TRAINING_TARGET_DEFENSE_HUNDREDTHS
         }
+        val attackingElementLevel = trainingProgression?.neutralTrack?.level
+            ?: DebugTrainingRoom.NEUTRAL_PLAYER_ELEMENT_LEVEL
         val rawResult = CombatDamageCalculator.calculateFromHundredths(
             attackStatHundredths = attackStatHundredths,
             defenseStatHundredths = defenseHundredths,
             abilityPower = abilityPower,
             effectiveness = DebugTrainingRoom.NEUTRAL_EFFECTIVENESS,
-            attackingElementLevel = DebugTrainingRoom.NEUTRAL_PLAYER_ELEMENT_LEVEL,
+            attackingElementLevel = attackingElementLevel,
             direction = CombatDamageDirection.OUTGOING,
             earnedDefenseTrainingRanks = 0L
         )
@@ -1577,9 +1709,12 @@ class GameEngine @JvmOverloads constructor(
             config = CombatDamageResolutionConfig.DEFAULT
         )
         val finalDmgLong = resolution.finalDamage
-        val newHpLong = max(0L, enemy.hp.toLong() - finalDmgLong)
-        val updated = enemy.copy(hp = newHpLong.toInt())
+        val hpBefore = enemy.hp
+        val newHpLong = max(0L, hpBefore.toLong() - finalDmgLong)
+        val newHp = newHpLong.toInt()
+        val updated = enemy.copy(hp = newHp)
         enemies[index] = updated
+        trainingProgression?.recordDamage(enemy.id, ElementType.NEUTRAL, hpBefore, newHp)
 
         spawnFloatingText(finalDmgLong.toString(), enemy.position + Vec2(0f, -24f), ElementType.NEUTRAL.colorArgb)
         events?.add(EngineEvent.SoundTriggered(GameSoundEffect.HIT))
@@ -1590,11 +1725,37 @@ class GameEngine @JvmOverloads constructor(
                     trainingTargetRespawnSec = DebugTrainingRoom.TRAINING_TARGET_RESPAWN_SEC
                 }
                 updated.isTrainingEnemy -> {
+                    val session = trainingProgression
+                    if (session != null) {
+                        val outcome = session.onEnemyDefeated(updated.id, trainingPlayerHp)
+                        trainingPlayerMaxHp = outcome.updatedMaxHp
+                        trainingPlayerHp = outcome.updatedCurrentHp
+                        if (outcome.xpLevelUpEventId > lastXpLevelUpEventId) {
+                            lastXpLevelUpEventId = outcome.xpLevelUpEventId
+                        }
+                        if (outcome.characterLevelUpNotice != null || outcome.neutralLevelUpNotice != null) {
+                            levelUpNoticeText = outcome.characterLevelUpNotice
+                            neutralLevelUpNoticeText = outcome.neutralLevelUpNotice
+                            levelUpNoticeTimerSec = TrainingProgressionSession.LEVEL_UP_NOTICE_DURATION_SEC
+                        }
+                    }
                     val anyAlive = enemies.any { it.isTrainingEnemy && it.hp > 0 }
                     if (!anyAlive) {
-                        trainingEncounterComplete = true
-                        groundEffects.removeAll { it.kind == GroundEffectKind.SPELL_TELEGRAPH }
-                        showBanner("Encounter cleared! Use the Encounters console to select again.", 3.6f)
+                        pendingTrainingClearOnWaveEnd = true
+                        if (session != null) {
+                            if (session.startInterWaveDelay()) {
+                                showBanner(
+                                    "Wave ${session.waveIndex + 1} cleared! Next wave incoming…",
+                                    TrainingProgressionSession.INTER_WAVE_DELAY_SEC
+                                )
+                            } else {
+                                trainingEncounterComplete = true
+                                showBanner("Opening Sequence complete!", 3.6f)
+                            }
+                        } else {
+                            trainingEncounterComplete = true
+                            showBanner("Encounter cleared! Use the Encounters console to select again.", 3.6f)
+                        }
                     }
                 }
                 else -> {
@@ -1869,7 +2030,11 @@ class GameEngine @JvmOverloads constructor(
             trainingPlayerMaxHp = trainingPlayerMaxHp,
             activeTrainingEncounter = activeTrainingEncounter,
             trainingDefeatResetSec = trainingDefeatResetSec,
-            isTrainingEncounterComplete = trainingEncounterComplete
+            isTrainingEncounterComplete = trainingEncounterComplete,
+            trainingProgression = trainingProgression?.toSummary(trainingPlayerHp),
+            levelUpNoticeText = levelUpNoticeText,
+            neutralLevelUpNoticeText = neutralLevelUpNoticeText,
+            xpLevelUpEventId = lastXpLevelUpEventId
         )
     }
 }

@@ -32,6 +32,10 @@ enum class TrainingEncounter(
     WOLF(
         displayName = "Wolf",
         subtitle = "Normal Wolf · Neutral Lv 1"
+    ),
+    OPENING_SEQUENCE(
+        displayName = "Opening Sequence",
+        subtitle = "3 waves · Live XP, training & level-up"
     )
 }
 
@@ -59,7 +63,9 @@ data class TrainingEnemySpec(
     val telegraphOffset: Float,
     val windUpSec: Float,
     val recoverySec: Float,
-    val lungeDistance: Float
+    val lungeDistance: Float,
+    val windUpTrackingSec: Float = 0f,
+    val intervalFromPrepStart: Boolean = false
 ) {
     val stats: PermanentCharacterStats = CharacterStatsCalculator.calculate(
         characterLevel = characterLevel,
@@ -111,7 +117,8 @@ object TrainingCombat {
     )
 
     // Normal Wolf: Neutral, level 1, base ratings 82/132/149/98 -> effective 11 / 18.48 / 20.86 / 13.72.
-    // Close attack coeff 0.12, 3.0s initial delay and attack interval.
+    // Close attack coeff 0.12, 3.00s initial delay, 2.50s prep-start-to-prep-start interval,
+    // 0.675s windup (0.15s player tracking + 0.525s locked), 0.40s recovery, 75u lunge.
     val NORMAL_WOLF_SPEC: TrainingEnemySpec = TrainingEnemySpec(
         enemyId = NORMAL_WOLF_ID,
         displayName = "Normal Wolf",
@@ -124,17 +131,19 @@ object TrainingCombat {
             farAttackBaseRating = 98L
         ),
         closeAttackPower = 0.12,
-        initialDelaySec = 3.0f,
-        attackIntervalSec = 3.0f,
+        initialDelaySec = 3.00f,
+        attackIntervalSec = 2.50f,
         radius = 24f,
-        moveSpeed = 135f,
-        attackRange = 80f,
+        moveSpeed = 185f,
+        attackRange = 95f,
         hitReach = 56f,
         telegraphRadius = 38f,
         telegraphOffset = 0f,
-        windUpSec = 0.85f,
-        recoverySec = 0.50f,
-        lungeDistance = 42f
+        windUpSec = 0.675f,
+        recoverySec = 0.40f,
+        lungeDistance = 75f,
+        windUpTrackingSec = 0.15f,
+        intervalFromPrepStart = true
     )
 
     val RAT_SINGLE_SPAWN: Vec2 = Vec2(430f, 300f)
@@ -210,6 +219,49 @@ object TrainingCombat {
         TrainingEncounter.WOLF -> listOf(
             createEnemy(nextId(), NORMAL_WOLF_SPEC, WOLF_SPAWN)
         )
+        TrainingEncounter.OPENING_SEQUENCE -> spawnOpeningWave(waveIndex = 0, nextId = nextId).map { it.enemy }
+    }
+
+    /**
+     * Spawns the enemies for a specific wave index (`0` = One Rat, `1` = Two Rats, `2` = Wolf)
+     * paired with stable retry-safe slot keys and A2.1 reward specs.
+     */
+    fun spawnOpeningWave(
+        waveIndex: Int,
+        nextId: () -> Int
+    ): List<OpeningWaveSpawn> = when (waveIndex) {
+        0 -> listOf(
+            OpeningWaveSpawn(
+                slotKey = "w1_rat0",
+                enemy = createEnemy(nextId(), COMMON_RAT_SPEC, RAT_SINGLE_SPAWN),
+                rewardSpec = TrainingProgressionSession.RAT_REWARD_SPEC
+            )
+        )
+        1 -> listOf(
+            OpeningWaveSpawn(
+                slotKey = "w2_rat0",
+                enemy = createEnemy(nextId(), COMMON_RAT_SPEC, RAT_PAIR_LEFT_SPAWN, COMMON_RAT_SPEC.initialDelaySec),
+                rewardSpec = TrainingProgressionSession.RAT_REWARD_SPEC
+            ),
+            OpeningWaveSpawn(
+                slotKey = "w2_rat1",
+                enemy = createEnemy(
+                    nextId(),
+                    COMMON_RAT_SPEC,
+                    RAT_PAIR_RIGHT_SPAWN,
+                    COMMON_RAT_SPEC.initialDelaySec + RAT_PAIR_RIGHT_EXTRA_DELAY_SEC
+                ),
+                rewardSpec = TrainingProgressionSession.RAT_REWARD_SPEC
+            )
+        )
+        2 -> listOf(
+            OpeningWaveSpawn(
+                slotKey = "w3_wolf0",
+                enemy = createEnemy(nextId(), NORMAL_WOLF_SPEC, WOLF_SPAWN),
+                rewardSpec = TrainingProgressionSession.WOLF_REWARD_SPEC
+            )
+        )
+        else -> emptyList()
     }
 
     fun telegraphCenter(enemy: EnemyEntity, spec: TrainingEnemySpec): Vec2 =
