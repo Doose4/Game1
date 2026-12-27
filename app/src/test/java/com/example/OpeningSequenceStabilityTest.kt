@@ -300,6 +300,8 @@ class OpeningSequenceStabilityTest {
         val frameDts = floatArrayOf(0.016f, 0.02f, 0.033f, 0.05f)
         var clears = 0
         var retries = 0
+        val retriesByWave = IntArray(4) // 1-indexed for Wave 1..3
+        val hpEnteringWolf = mutableListOf<Int>()
         val totalRuns = 120
 
         for (run in 0 until totalRuns) {
@@ -308,6 +310,7 @@ class OpeningSequenceStabilityTest {
             val actionRng = Random(5000L + run)
             val mode = run % 4 // 0: slingshot-heavy, 1: strike-only, 2: mixed+composure, 3: deliberate retry once
             var deliberateRetryDone = false
+            var recordedWolfEntryHp = false
             assertTrue(engine.selectTrainingEncounter(TrainingEncounter.OPENING_SEQUENCE))
 
             var ticks = 0
@@ -315,6 +318,12 @@ class OpeningSequenceStabilityTest {
                 ticks++
                 val snap = engine.snapshot()
                 assertFiniteFrame(snap)
+
+                val waveNumber = snap.trainingProgression?.waveNumber ?: 0
+                if (!recordedWolfEntryHp && waveNumber == 3 && snap.enemies.any { it.isTrainingEnemy }) {
+                    hpEnteringWolf += snap.trainingPlayerHp
+                    recordedWolfEntryHp = true
+                }
 
                 if (snap.isTrainingEncounterComplete) {
                     val prog = requireNotNull(snap.trainingProgression)
@@ -334,6 +343,9 @@ class OpeningSequenceStabilityTest {
 
                 if (snap.trainingDefeatResetSec > 0f) {
                     retries++
+                    if (waveNumber in 1..3) {
+                        retriesByWave[waveNumber]++
+                    }
                     deliberateRetryDone = true
                     engine.setMoveInput(Vec2.Zero)
                     // Tick through defeat reset countdown cleanly.
@@ -431,7 +443,15 @@ class OpeningSequenceStabilityTest {
             )
         }
 
-        println("OPENING_SEQUENCE_SIM_SUMMARY totalRuns=$totalRuns clears=$clears retries=$retries failures=${totalRuns - clears}")
+        val wolfHpMin = hpEnteringWolf.minOrNull() ?: 0
+        val wolfHpMax = hpEnteringWolf.maxOrNull() ?: 0
+        val wolfHpAvg = if (hpEnteringWolf.isNotEmpty()) hpEnteringWolf.average() else 0.0
+        println(
+            "OPENING_SEQUENCE_SIM_SUMMARY totalRuns=$totalRuns clears=$clears retries=$retries " +
+                "retriesWave1=${retriesByWave[1]} retriesWave2=${retriesByWave[2]} retriesWave3=${retriesByWave[3]} " +
+                "wolfEntryHpCount=${hpEnteringWolf.size} wolfEntryHpMin=$wolfHpMin wolfEntryHpMax=$wolfHpMax " +
+                "wolfEntryHpAvg=${"%.2f".format(wolfHpAvg)} failures=${totalRuns - clears}"
+        )
         assertEquals(totalRuns, clears)
         assertTrue("Expected deliberate and organic retries across 120 runs, got $retries", retries >= 25)
     }

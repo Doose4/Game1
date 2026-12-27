@@ -849,6 +849,35 @@ private fun DrawScope.drawProjectileOblique(proj: ProjectileEntity) {
                 drawPath(path = shard, color = Color.White.copy(alpha = 0.78f), style = Stroke(width = 1.6f))
             }
         }
+
+        ProjectileVisual.BOULDER -> {
+            val r = proj.radius
+            val rockPath = Path().apply {
+                moveTo(p.x - r * 0.72f, p.y - r * 0.42f)
+                lineTo(p.x - r * 0.12f, p.y - r * 0.94f)
+                lineTo(p.x + r * 0.66f, p.y - r * 0.58f)
+                lineTo(p.x + r * 0.96f, p.y + r * 0.12f)
+                lineTo(p.x + r * 0.52f, p.y + r * 0.84f)
+                lineTo(p.x - r * 0.48f, p.y + r * 0.88f)
+                lineTo(p.x - r * 0.94f, p.y + r * 0.22f)
+                close()
+            }
+            // Ground contact shadow beneath the rolling boulder
+            drawOval(
+                color = Color.Black.copy(alpha = 0.42f),
+                topLeft = Offset(p.x - r * 0.9f, p.y + r * 0.55f),
+                size = Size(r * 1.8f, r * 0.55f)
+            )
+            drawPath(path = rockPath, color = Color(0xFF5D5348))
+            drawPath(path = rockPath, color = EarthGreen.copy(alpha = 0.75f), style = Stroke(width = 2.4f))
+            // Inner stone facet highlight
+            drawLine(
+                color = ParchmentInk.copy(alpha = 0.45f),
+                start = Offset(p.x - r * 0.45f, p.y - r * 0.4f),
+                end = Offset(p.x + r * 0.25f, p.y - r * 0.6f),
+                strokeWidth = 2.2f
+            )
+        }
     }
 }
 
@@ -883,6 +912,14 @@ private fun DrawScope.drawPlayerOblique(frame: GameWorldFrame, anchor: Offset) {
             topLeft = anchor + Offset(-25f, -18f),
             size = Size(50f, 36f),
             style = Stroke(width = 2.2f)
+        )
+    }
+    if (frame.stoneguardTempHp > 0 && frame.stoneguardRemainingSec > 0f) {
+        drawOval(
+            color = EarthGreen.copy(alpha = 0.88f),
+            topLeft = anchor + Offset(-31f, -23f),
+            size = Size(62f, 46f),
+            style = Stroke(width = 3.0f)
         )
     }
 
@@ -1231,6 +1268,31 @@ private fun DrawScope.drawGroundEffect(eff: GroundEffectEntity, center: Offset) 
                     topLeft = Offset(center.x, center.y - w / 2f),
                     size = Size(len, w),
                     style = Stroke(width = 2.0f)
+                )
+            }
+        }
+
+        GroundEffectKind.RECT_PREP -> {
+            val angle = atan2(eff.facing.y, eff.facing.x) * (180f / PI.toFloat())
+            val len = if (eff.length > 0f) eff.length else eff.radius
+            val w = if (eff.width > 0f) eff.width else eff.radius * 0.6f
+            val baseColor = if (eff.fromPlayer) eff.element.composeColor else CrimsonDanger
+            rotate(degrees = angle, pivot = center) {
+                drawRect(
+                    color = baseColor.copy(alpha = 0.14f),
+                    topLeft = Offset(center.x, center.y - w / 2f),
+                    size = Size(len, w)
+                )
+                drawRect(
+                    color = baseColor.copy(alpha = 0.34f),
+                    topLeft = Offset(center.x, center.y - w / 2f),
+                    size = Size(len * progress, w)
+                )
+                drawRect(
+                    color = baseColor.copy(alpha = 0.90f),
+                    topLeft = Offset(center.x, center.y - w / 2f),
+                    size = Size(len, w),
+                    style = Stroke(width = 2.2f)
                 )
             }
         }

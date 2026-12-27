@@ -81,6 +81,7 @@ import com.example.game.SpellCatalog
 import com.example.game.SpellTier
 import com.example.game.Vec2
 import com.example.game.combat.CombatKeyGesture
+import com.example.game.combat.EarthGestureMapping
 import com.example.game.combat.NeutralAbility
 import com.example.game.combat.NeutralGestureMapping
 import com.example.ui.theme.AirYellow
@@ -152,18 +153,35 @@ fun GameHud(
     neutralGesturePreviewEnabled: Boolean = false,
     onNeutralPreviewAbility: (NeutralAbility) -> Unit = {},
     onNeutralAbilityActivate: ((NeutralAbility) -> Boolean)? = null,
-    inputEnabled: Boolean = true
+    inputEnabled: Boolean = true,
+    liveElements: Set<ElementType> = emptySet(),
+    onLiveAbilityActivate: ((ElementType, CombatKeyGesture) -> Boolean)? = null
 ) {
-    val isNeutralLiveCombat = neutralGesturePreviewEnabled &&
-        frame.isLiveNeutralCombatActive &&
-        onNeutralAbilityActivate != null
+    val effectiveLiveCallback: ((ElementType, CombatKeyGesture) -> Boolean)? = when {
+        onLiveAbilityActivate != null -> onLiveAbilityActivate
+        onNeutralAbilityActivate != null -> { element, gesture ->
+            if (element == ElementType.NEUTRAL) {
+                onNeutralAbilityActivate(NeutralGestureMapping.abilityFor(gesture))
+            } else {
+                false
+            }
+        }
+        else -> null
+    }
+    val effectiveLiveElements: Set<ElementType> = when {
+        !frame.isLiveNeutralCombatActive || effectiveLiveCallback == null -> emptySet()
+        liveElements.isNotEmpty() -> liveElements
+        neutralGesturePreviewEnabled -> setOf(ElementType.NEUTRAL)
+        else -> emptySet()
+    }
+    val isNeutralLiveCombat = ElementType.NEUTRAL in effectiveLiveElements
 
     var activeFlick by remember { mutableStateOf<ActiveFlickState?>(null) }
     var confirmedNeutralPreview by remember { mutableStateOf<ConfirmedNeutralPreview?>(null) }
     var confirmedNeutralLive by remember { mutableStateOf<ConfirmedNeutralPreview?>(null) }
     var nextPreviewToken by remember { mutableStateOf(0L) }
 
-    LaunchedEffect(combatLoadout, neutralGesturePreviewEnabled, isNeutralLiveCombat) {
+    LaunchedEffect(combatLoadout, neutralGesturePreviewEnabled, isNeutralLiveCombat, effectiveLiveElements) {
         activeFlick = null
         confirmedNeutralPreview = null
         confirmedNeutralLive = null
@@ -237,7 +255,7 @@ fun GameHud(
                         maxHp = frame.trainingPlayerMaxHp,
                         xpFraction = frame.trainingProgression?.characterXpProgress ?: 0f,
                         xpLevelUpEventId = frame.xpLevelUpEventId,
-                        tempHp = 0,
+                        tempHp = frame.stoneguardTempHp,
                         showNumericHp = false,
                         alpha = trainingAlpha,
                         textScaleFactor = textScaleFactor,
@@ -531,6 +549,41 @@ fun GameHud(
                                 )
                             }
                         }
+                    } else if (flick != null && flick.element == ElementType.EARTH && ElementType.EARTH in effectiveLiveElements) {
+                        val ability = EarthGestureMapping.abilityFor(flick.gesture)
+                        val unlocked = ability in frame.unlockedEarthAbilities
+                        val cdRem = frame.elementCooldowns[ElementType.EARTH] ?: 0f
+                        val borderTint = if (unlocked) EarthGreen else CooldownDisabledBorder
+                        Surface(
+                            shape = CutCornerShape(6.dp),
+                            color = ObsidianVoid.copy(alpha = 0.92f),
+                            border = BorderStroke(1.5.dp, borderTint),
+                            modifier = Modifier.testTag("earth_live_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = neutralGestureDirectionLabel(flick.gesture),
+                                    style = labelSmallScaled,
+                                    color = if (unlocked) EarthGreen else MutedSteel,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = when {
+                                        !unlocked -> "${ability.displayName} (Locked)"
+                                        cdRem > 0f -> "${ability.displayName} (${String.format(Locale.US, "%.1fs", cdRem)})"
+                                        else -> ability.displayName
+                                    },
+                                    style = labelSmallScaled,
+                                    color = if (unlocked) ParchmentInk else MutedSteel,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     } else if (flick != null) {
                         val spec = SpellCatalog.get(flick.element, flick.tier)
                         val cdRem = frame.elementCooldowns[flick.element] ?: 0f
@@ -680,8 +733,24 @@ fun GameHud(
                                 onNeutralPreviewAbility(ability)
                             },
                             onNeutralLiveRelease = { ability ->
-                                val activated = onNeutralAbilityActivate?.invoke(ability) == true
+                                val gesture = when (ability) {
+                                    NeutralAbility.STRIKE -> CombatKeyGesture.TAP
+                                    NeutralAbility.SLINGSHOT -> CombatKeyGesture.FLICK_UP
+                                    NeutralAbility.COMPOSURE -> CombatKeyGesture.FLICK_DOWN
+                                }
+                                val activated = effectiveLiveCallback?.invoke(ElementType.NEUTRAL, gesture) == true
                                 if (activated) {
+                                    val token = nextPreviewToken + 1L
+                                    nextPreviewToken = token
+                                    confirmedNeutralLive = ConfirmedNeutralPreview(ability, token)
+                                }
+                                activated
+                            },
+                            liveElements = effectiveLiveElements,
+                            onLiveAbilityRelease = { element, gesture ->
+                                val activated = effectiveLiveCallback?.invoke(element, gesture) == true
+                                if (activated && element == ElementType.NEUTRAL) {
+                                    val ability = NeutralGestureMapping.abilityFor(gesture)
                                     val token = nextPreviewToken + 1L
                                     nextPreviewToken = token
                                     confirmedNeutralLive = ConfirmedNeutralPreview(ability, token)
@@ -859,7 +928,9 @@ private fun PyramidSpellPad(
     neutralGesturePreviewEnabled: Boolean = false,
     isNeutralLiveCombat: Boolean = false,
     onNeutralPreviewRelease: (NeutralAbility) -> Unit = {},
-    onNeutralLiveRelease: (NeutralAbility) -> Boolean = { false }
+    onNeutralLiveRelease: (NeutralAbility) -> Boolean = { false },
+    liveElements: Set<ElementType> = emptySet(),
+    onLiveAbilityRelease: (ElementType, CombatKeyGesture) -> Boolean = { _, _ -> false }
 ) {
     val keyWidth = 56.dp
     val keyHeight = 52.dp
@@ -888,6 +959,8 @@ private fun PyramidSpellPad(
                 isNeutralLiveCombat = isNeutralLiveCombat,
                 onNeutralPreviewRelease = onNeutralPreviewRelease,
                 onNeutralLiveRelease = onNeutralLiveRelease,
+                liveElements = liveElements,
+                onLiveAbilityRelease = onLiveAbilityRelease,
                 modifier = Modifier.size(keyWidth, keyHeight)
             )
             Spacer(modifier = Modifier.size(keyWidth, keyHeight))
@@ -910,6 +983,8 @@ private fun PyramidSpellPad(
                 isNeutralLiveCombat = isNeutralLiveCombat,
                 onNeutralPreviewRelease = onNeutralPreviewRelease,
                 onNeutralLiveRelease = onNeutralLiveRelease,
+                liveElements = liveElements,
+                onLiveAbilityRelease = onLiveAbilityRelease,
                 modifier = Modifier.size(keyWidth, keyHeight)
             )
             PyramidSlotCell(
@@ -924,6 +999,8 @@ private fun PyramidSpellPad(
                 isNeutralLiveCombat = isNeutralLiveCombat,
                 onNeutralPreviewRelease = onNeutralPreviewRelease,
                 onNeutralLiveRelease = onNeutralLiveRelease,
+                liveElements = liveElements,
+                onLiveAbilityRelease = onLiveAbilityRelease,
                 modifier = Modifier.size(keyWidth, keyHeight)
             )
             PyramidSlotCell(
@@ -938,6 +1015,8 @@ private fun PyramidSpellPad(
                 isNeutralLiveCombat = isNeutralLiveCombat,
                 onNeutralPreviewRelease = onNeutralPreviewRelease,
                 onNeutralLiveRelease = onNeutralLiveRelease,
+                liveElements = liveElements,
+                onLiveAbilityRelease = onLiveAbilityRelease,
                 modifier = Modifier.size(keyWidth, keyHeight)
             )
         }
@@ -957,14 +1036,17 @@ private fun PyramidSlotCell(
     neutralGesturePreviewEnabled: Boolean = false,
     isNeutralLiveCombat: Boolean = false,
     onNeutralPreviewRelease: (NeutralAbility) -> Unit = {},
-    onNeutralLiveRelease: (NeutralAbility) -> Boolean = { false }
+    onNeutralLiveRelease: (NeutralAbility) -> Boolean = { false },
+    liveElements: Set<ElementType> = emptySet(),
+    onLiveAbilityRelease: (ElementType, CombatKeyGesture) -> Boolean = { _, _ -> false }
 ) {
     val element = if (loadout.isSlotUnlocked(slot)) loadout.equippedIn(slot) else null
     if (element == null) {
         Spacer(modifier = modifier.testTag("combat_slot_${slot.name}_empty"))
     } else {
         Box(modifier = modifier.testTag("combat_slot_${slot.name}")) {
-            val isNeutralKey = element == ElementType.NEUTRAL && (neutralGesturePreviewEnabled || isNeutralLiveCombat)
+            val isElementLive = element in liveElements
+            val isNeutralKey = element == ElementType.NEUTRAL && (neutralGesturePreviewEnabled || isNeutralLiveCombat || isElementLive)
             CompassElementKey(
                 element = element,
                 frame = frame,
@@ -974,48 +1056,69 @@ private fun PyramidSlotCell(
                 onCastSpell = onCastSpell,
                 modifier = Modifier.fillMaxSize(),
                 gestureKey = slot to element,
-                isNeutralPreview = isNeutralKey && !isNeutralLiveCombat,
-                isNeutralLive = isNeutralLiveCombat && element == ElementType.NEUTRAL,
+                isNeutralPreview = isNeutralKey && !isNeutralLiveCombat && !isElementLive,
+                isNeutralLive = isElementLive && element == ElementType.NEUTRAL,
+                isLiveAbility = isElementLive,
                 onNeutralPreviewRelease = onNeutralPreviewRelease,
-                onNeutralLiveRelease = onNeutralLiveRelease
+                onNeutralLiveRelease = onNeutralLiveRelease,
+                onLiveAbilityRelease = onLiveAbilityRelease
             )
             val composureBadge = if (isNeutralKey) {
                 formatComposureBadgeSeconds(frame.composureRemainingSec)
             } else {
                 null
             }
-            if (composureBadge != null) {
-                val baseCountdownStyle = MaterialTheme.typography.labelLarge.copy(
-                    fontSize = (COMPOSURE_COUNTDOWN_FONT_SIZE.value * textScaleFactor).sp,
-                    lineHeight = (COMPOSURE_COUNTDOWN_FONT_SIZE.value * textScaleFactor).sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Box(
+            val stoneguardBadge = if (isElementLive && element == ElementType.EARTH && frame.stoneguardTempHp > 0) {
+                formatComposureBadgeSeconds(frame.stoneguardRemainingSec)
+            } else {
+                null
+            }
+            val activeBadgeText = composureBadge ?: stoneguardBadge
+            val activeBadgeTag = if (composureBadge != null) "composure_indicator" else "stoneguard_indicator"
+            if (activeBadgeText != null) {
+                ActiveBuffCountdownBadge(
+                    badgeText = activeBadgeText,
+                    tag = activeBadgeTag,
+                    textScaleFactor = textScaleFactor,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .offset(x = COMPOSURE_COUNTDOWN_OVERHANG, y = COMPOSURE_COUNTDOWN_OVERHANG)
-                        .testTag("composure_indicator")
-                ) {
-                    Text(
-                        text = composureBadge,
-                        style = baseCountdownStyle.copy(
-                            color = Color.Black,
-                            drawStyle = Stroke(
-                                width = COMPOSURE_COUNTDOWN_OUTLINE_STROKE_PX,
-                                join = StrokeJoin.Round
-                            )
-                        ),
-                        maxLines = 1,
-                        modifier = Modifier.clearAndSetSemantics {}
-                    )
-                    Text(
-                        text = composureBadge,
-                        style = baseCountdownStyle.copy(color = BurnishedGold),
-                        maxLines = 1
-                    )
-                }
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun ActiveBuffCountdownBadge(
+    badgeText: String,
+    tag: String,
+    textScaleFactor: Float,
+    modifier: Modifier = Modifier
+) {
+    val baseCountdownStyle = MaterialTheme.typography.labelLarge.copy(
+        fontSize = (COMPOSURE_COUNTDOWN_FONT_SIZE.value * textScaleFactor).sp,
+        lineHeight = (COMPOSURE_COUNTDOWN_FONT_SIZE.value * textScaleFactor).sp,
+        fontWeight = FontWeight.Bold
+    )
+    Box(modifier = modifier.testTag(tag)) {
+        Text(
+            text = badgeText,
+            style = baseCountdownStyle.copy(
+                color = Color.Black,
+                drawStyle = Stroke(
+                    width = COMPOSURE_COUNTDOWN_OUTLINE_STROKE_PX,
+                    join = StrokeJoin.Round
+                )
+            ),
+            maxLines = 1,
+            modifier = Modifier.clearAndSetSemantics {}
+        )
+        Text(
+            text = badgeText,
+            style = baseCountdownStyle.copy(color = BurnishedGold),
+            maxLines = 1
+        )
     }
 }
 
@@ -1036,8 +1139,10 @@ private fun CompassElementKey(
     gestureKey: Any = element,
     isNeutralPreview: Boolean = false,
     isNeutralLive: Boolean = false,
+    isLiveAbility: Boolean = false,
     onNeutralPreviewRelease: (NeutralAbility) -> Unit = {},
-    onNeutralLiveRelease: (NeutralAbility) -> Boolean = { false }
+    onNeutralLiveRelease: (NeutralAbility) -> Boolean = { false },
+    onLiveAbilityRelease: (ElementType, CombatKeyGesture) -> Boolean = { _, _ -> false }
 ) {
     val remainingCd = frame.elementCooldowns[element] ?: 0f
     val totalCd = (frame.elementCooldownMax[element] ?: 1f).coerceAtLeast(0.01f)
@@ -1070,8 +1175,12 @@ private fun CompassElementKey(
     val currentOnFlickChanged by rememberUpdatedState(onFlickChanged)
     val currentIsNeutralPreview by rememberUpdatedState(isNeutralPreview)
     val currentIsNeutralLive by rememberUpdatedState(isNeutralLive)
+    val currentIsLiveAbility by rememberUpdatedState(isLiveAbility)
     val currentOnNeutralPreviewRelease by rememberUpdatedState(onNeutralPreviewRelease)
     val currentOnNeutralLiveRelease by rememberUpdatedState(onNeutralLiveRelease)
+    val currentOnLiveAbilityRelease by rememberUpdatedState(onLiveAbilityRelease)
+    val currentEffectiveLiveElements by rememberUpdatedState(frame.effectiveLiveElements)
+    val currentUnlockedEarthAbilities by rememberUpdatedState(frame.unlockedEarthAbilities)
 
     val shape = CutCornerShape(9.dp)
     Surface(
@@ -1081,7 +1190,7 @@ private fun CompassElementKey(
         modifier = modifier
             .clip(shape)
             .testTag("element_flick_${element.name}")
-            .pointerInput(gestureKey, isNeutralPreview, isNeutralLive) {
+            .pointerInput(gestureKey, isNeutralPreview, isNeutralLive, isLiveAbility) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val startY = down.position.y
@@ -1118,7 +1227,14 @@ private fun CompassElementKey(
                     }
 
                     if (released) {
-                        if (currentIsNeutralLive) {
+                        if (currentIsLiveAbility) {
+                            val earthLockedByFrame = element == ElementType.EARTH &&
+                                ElementType.EARTH in currentEffectiveLiveElements &&
+                                EarthGestureMapping.abilityFor(resolvedGesture) !in currentUnlockedEarthAbilities
+                            if (currentUsable && !earthLockedByFrame) {
+                                currentOnLiveAbilityRelease(element, resolvedGesture)
+                            }
+                        } else if (currentIsNeutralLive) {
                             if (currentUsable) {
                                 val ability = NeutralGestureMapping.abilityFor(resolvedGesture)
                                 currentOnNeutralLiveRelease(ability)
@@ -1186,6 +1302,13 @@ private fun CompassElementKey(
                         text = if (activeGesture != null) {
                             if (isNeutralPreview || isNeutralLive) {
                                 NeutralGestureMapping.abilityFor(activeGesture).shortPreviewLabel
+                            } else if (isLiveAbility && element == ElementType.EARTH) {
+                                val earthAbility = EarthGestureMapping.abilityFor(activeGesture)
+                                if (earthAbility in frame.unlockedEarthAbilities) {
+                                    earthAbility.shortPreviewLabel
+                                } else {
+                                    "LOCK"
+                                }
                             } else {
                                 when (gestureToLegacyTier(activeGesture)) {
                                     SpellTier.STRONG -> if (strongUnlocked) "▲ FAR" else "▲ LOCK"

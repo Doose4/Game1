@@ -18,6 +18,57 @@ object CollisionSystem {
     private const val CLAMP_PROBE_RADIUS: Float = 8f
 
     /**
+     * Detailed result of axis-separated circle movement including solid surface contact info.
+     */
+    data class CollisionMoveResult(
+        val position: Vec2,
+        val hitX: Boolean,
+        val hitY: Boolean,
+        val wallNormal: Vec2
+    ) {
+        val hitAny: Boolean get() = hitX || hitY
+    }
+
+    /**
+     * Resolves axis-separated movement ([delta]) from [pos] for a circle of [radius],
+     * allowing smooth wall sliding when one axis is blocked by an obstacle or void edge,
+     * and reporting the struck surface normal when contact occurs.
+     */
+    fun moveWithCollisionDetailed(
+        pos: Vec2,
+        radius: Float,
+        delta: Vec2,
+        walkableRects: List<RoomRect>,
+        obstacles: List<ObstacleRect>,
+        preferredDirection: Vec2 = delta
+    ): CollisionMoveResult {
+        val tryX = Vec2(pos.x + delta.x, pos.y)
+        val hitX = delta.x != 0f && isPointBlocked(tryX, radius, walkableRects, obstacles)
+        val afterX = if (!hitX) tryX else pos
+        val tryY = Vec2(afterX.x, afterX.y + delta.y)
+        val hitY = delta.y != 0f && isPointBlocked(tryY, radius, walkableRects, obstacles)
+        val finalPos = if (!hitY) tryY else afterX
+        val normal = when {
+            hitX && hitY -> {
+                if (kotlin.math.abs(preferredDirection.x) >= kotlin.math.abs(preferredDirection.y)) {
+                    Vec2(if (delta.x > 0f) -1f else 1f, 0f)
+                } else {
+                    Vec2(0f, if (delta.y > 0f) -1f else 1f)
+                }
+            }
+            hitX -> Vec2(if (delta.x > 0f) -1f else 1f, 0f)
+            hitY -> Vec2(0f, if (delta.y > 0f) -1f else 1f)
+            else -> Vec2.Zero
+        }
+        return CollisionMoveResult(
+            position = finalPos,
+            hitX = hitX,
+            hitY = hitY,
+            wallNormal = normal
+        )
+    }
+
+    /**
      * Resolves axis-separated movement ([delta]) from [pos] for a circle of [radius],
      * allowing smooth wall sliding when one axis is blocked by an obstacle or void edge.
      */
@@ -27,12 +78,7 @@ object CollisionSystem {
         delta: Vec2,
         walkableRects: List<RoomRect>,
         obstacles: List<ObstacleRect>
-    ): Vec2 {
-        val tryX = Vec2(pos.x + delta.x, pos.y)
-        val afterX = if (!isPointBlocked(tryX, radius, walkableRects, obstacles)) tryX else pos
-        val tryY = Vec2(afterX.x, afterX.y + delta.y)
-        return if (!isPointBlocked(tryY, radius, walkableRects, obstacles)) tryY else afterX
-    }
+    ): Vec2 = moveWithCollisionDetailed(pos, radius, delta, walkableRects, obstacles).position
 
     /**
      * Clamps [pos] into the world bounds and nearest [RoomRect] inside [walkableRects].

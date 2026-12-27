@@ -54,6 +54,7 @@ import com.example.data.AndroidZoneCatalogLoader
 import com.example.data.RoomCampaignRepository
 import com.example.data.UserSettingsStore
 import com.example.data.VeiledCompassDatabase
+import com.example.game.ElementType
 import com.example.ui.CampaignLoadState
 import com.example.ui.GameHud
 import com.example.ui.GameModalOverlay
@@ -249,6 +250,9 @@ private fun GameSessionScreen(defaultHeroName: String) {
                             textScaleFactor = userSettings.textScale.multiplier,
                             onTapWorld = viewModel::onWorldTapped
                         )
+                        val isDebugLiveRoom = BuildConfig.DEBUG &&
+                            activeCombatPadPreset.isNeutralGesturePreview &&
+                            frame.isLiveNeutralCombatActive
                         GameHud(
                             frame = frame,
                             save = state.save,
@@ -258,12 +262,19 @@ private fun GameSessionScreen(defaultHeroName: String) {
                             onCastSpell = viewModel::castSpell,
                             onInteract = viewModel::interactWithNearby,
                             onOpenMenu = { viewModel.openMenu() },
-                            combatLoadout = activeCombatPadPreset.loadout,
+                            combatLoadout = if (isDebugLiveRoom) {
+                                frame.effectiveLiveCombatLoadout
+                            } else {
+                                activeCombatPadPreset.loadout
+                            },
                             neutralGesturePreviewEnabled = BuildConfig.DEBUG && activeCombatPadPreset.isNeutralGesturePreview,
-                            onNeutralAbilityActivate = { ability ->
-                                BuildConfig.DEBUG &&
-                                    activeCombatPadPreset.isNeutralGesturePreview &&
-                                    viewModel.triggerNeutralAbility(ability)
+                            liveElements = if (isDebugLiveRoom) {
+                                frame.effectiveLiveElements
+                            } else {
+                                emptySet()
+                            },
+                            onLiveAbilityActivate = { element, gesture ->
+                                isDebugLiveRoom && viewModel.triggerLiveAbility(element, gesture)
                             },
                             inputEnabled = activeModal == null
                         )
@@ -311,6 +322,29 @@ private fun GameSessionScreen(defaultHeroName: String) {
                                 onSelectTrainingEncounter = { encounter ->
                                     if (BuildConfig.DEBUG) {
                                         viewModel.selectTrainingEncounter(encounter)
+                                    }
+                                },
+                                selectedTrainingCharacterLevel = frame.trainingCharacterLevelPreset,
+                                onSelectTrainingCharacterLevel = { level ->
+                                    if (BuildConfig.DEBUG) {
+                                        viewModel.selectTrainingCharacterLevel(level)
+                                    }
+                                },
+                                selectedTrainingAbilityPreset = frame.trainingAbilityPreset,
+                                onSelectTrainingAbilityPreset = { preset ->
+                                    if (BuildConfig.DEBUG) {
+                                        viewModel.selectTrainingAbilityPreset(preset)
+                                    }
+                                },
+                                earthProgression = frame.earthProgression,
+                                onAdvanceEarthProgressionToPeon = {
+                                    if (BuildConfig.DEBUG) {
+                                        viewModel.advanceEarthProgressionToPeon()
+                                    }
+                                },
+                                onSpawnEarthProgressionPracticeTarget = {
+                                    if (BuildConfig.DEBUG) {
+                                        viewModel.spawnEarthProgressionPracticeTarget()
                                     }
                                 }
                             )

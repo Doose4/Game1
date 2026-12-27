@@ -381,7 +381,8 @@ class OpeningSequenceProgressionTest {
         assertEquals(0.15f, wolf.windUpTrackingSec, 0.001f)
         assertEquals(0.40f, wolf.recoverySec, 0.001f)
         assertEquals(75f, wolf.lungeDistance, 0.01f)
-        assertEquals(95f, wolf.attackRange, 0.01f)
+        assertEquals(115f, wolf.attackRange, 0.01f)
+        assertEquals(0.75f, wolf.windUpMoveSpeedFraction, 0.001f)
         assertEquals(38f, wolf.telegraphRadius, 0.01f)
         assertTrue(wolf.intervalFromPrepStart)
 

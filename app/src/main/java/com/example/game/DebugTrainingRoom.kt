@@ -101,7 +101,28 @@ object DebugTrainingRoom {
         dialogueBody = "Select an encounter to practice Neutral combat."
     )
 
-    fun createDefinition(): ZoneDefinition = ZoneDefinition(
+    /**
+     * Solid collision pillars used exclusively in [TrainingEncounter.KNOCKBACK_PRACTICE]
+     * to test wall impacts, directional tangent recovery, and Stoneguard interactions.
+     */
+    fun createKnockbackPracticeObstacles(): List<ObstacleRect> = listOf(
+        ObstacleRect(
+            x = 170f,
+            y = 260f,
+            width = 48f,
+            height = 220f,
+            kind = ObstacleKind.CASTLE_WALL
+        ),
+        ObstacleRect(
+            x = 642f,
+            y = 260f,
+            width = 48f,
+            height = 220f,
+            kind = ObstacleKind.CASTLE_WALL
+        )
+    )
+
+    fun createDefinition(obstacles: List<ObstacleRect> = emptyList()): ZoneDefinition = ZoneDefinition(
         id = ZONE_ID,
         title = TITLE,
         subtitle = "Debug Sandbox",
@@ -116,7 +137,7 @@ object DebugTrainingRoom {
         isSafeZone = true,
         isLairCorruptionActive = false,
         walkableRects = listOf(WALKABLE_RECT),
-        obstacles = emptyList(),
+        obstacles = obstacles,
         exits = listOf(
             ZoneExit(
                 label = RETURN_EXIT_LABEL,

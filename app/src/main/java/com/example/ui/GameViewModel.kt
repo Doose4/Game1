@@ -25,7 +25,9 @@ import com.example.game.WorldZones
 import com.example.game.ZoneDefinition
 import com.example.game.ZoneId
 import com.example.game.ZoneRegistry
+import com.example.game.combat.CombatKeyGesture
 import com.example.game.combat.NeutralAbility
+import com.example.game.combat.TrainingAbilityPreset
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -239,6 +241,12 @@ class GameViewModel(
                 is EngineEvent.InteractTriggered -> {
                     handleInteractNode(event.node)
                 }
+
+                is EngineEvent.StoneguardBroken,
+                is EngineEvent.KnockbackTargetRecorded,
+                is EngineEvent.WallImpactOccurred,
+                is EngineEvent.WallRecoverySucceeded,
+                is EngineEvent.AttackInterrupted -> Unit
             }
         }
     }
@@ -307,6 +315,16 @@ class GameViewModel(
         if (activeEngine.setDebugTrainingRoomEnabled(enabled)) {
             _worldFrame.value = activeEngine.snapshot()
         }
+    }
+
+    fun triggerLiveAbility(element: ElementType, gesture: CombatKeyGesture): Boolean {
+        val activeEngine = engine ?: return false
+        if (!activeEngine.isLiveNeutralCombatActive()) return false
+        val activated = activeEngine.castLiveAbility(element, gesture)
+        if (activated) {
+            _worldFrame.value = activeEngine.snapshot()
+        }
+        return activated
     }
 
     fun triggerNeutralAbility(ability: NeutralAbility): Boolean {
@@ -407,6 +425,32 @@ class GameViewModel(
             _worldFrame.value = engine?.snapshot()
         }
         dismissModal()
+    }
+
+    fun selectTrainingCharacterLevel(level: Int) {
+        if (engine?.setTrainingCharacterLevelPreset(level) == true) {
+            _worldFrame.value = engine?.snapshot()
+        }
+    }
+
+    fun selectTrainingAbilityPreset(preset: TrainingAbilityPreset) {
+        if (engine?.setTrainingAbilityPreset(preset) == true) {
+            _worldFrame.value = engine?.snapshot()
+        }
+    }
+
+    fun advanceEarthProgressionToPeon() {
+        if (engine?.advanceEarthProgressionToPeon() == true) {
+            _worldFrame.value = engine?.snapshot()
+            dismissModal()
+        }
+    }
+
+    fun spawnEarthProgressionPracticeTarget() {
+        if (engine?.spawnEarthProgressionPracticeTarget() == true) {
+            _worldFrame.value = engine?.snapshot()
+            dismissModal()
+        }
     }
 
     fun openMenu(initialTab: MenuTab = MenuTab.COMPASS) {

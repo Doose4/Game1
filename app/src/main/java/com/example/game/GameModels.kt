@@ -226,14 +226,16 @@ data class EnemyEntity(
     val isBoss: Boolean = archetype?.isBoss ?: false,
     val isTrainingTarget: Boolean = false,
     val isTrainingEnemy: Boolean = false,
-    val trainingTrackTimerSec: Float = 0f
+    val trainingTrackTimerSec: Float = 0f,
+    val activeAttackId: String? = null
 )
 
 enum class ProjectileVisual {
     SHARD,
     BEAM,
     CONE,
-    ORB
+    ORB,
+    BOULDER
 }
 
 data class ProjectileEntity(
@@ -252,13 +254,21 @@ data class ProjectileEntity(
     val visual: ProjectileVisual = ProjectileVisual.SHARD,
     val isNeutralTrainingProjectile: Boolean = false,
     val neutralAttackHundredths: Long = 0L,
-    val neutralAbilityPower: Double = 0.0
+    val neutralAbilityPower: Double = 0.0,
+    val liveAttackElement: ElementType = ElementType.NEUTRAL,
+    val liveAttackElementLevel: Int = DebugTrainingRoom.NEUTRAL_PLAYER_ELEMENT_LEVEL,
+    val liveAttackEffectiveness: Double = DebugTrainingRoom.NEUTRAL_EFFECTIVENESS,
+    val knockbackTargetUnits: Float = 0f,
+    val isEnemyTrainingProjectile: Boolean = false,
+    val enemyProjectileKnockbackUnits: Float = 0f,
+    val enemyProjectileOrigin: Vec2 = Vec2.Zero
 )
 
 enum class GroundEffectKind {
     SPELL_TELEGRAPH,
     CLEAVE_ARC,
     RECT_SLASH,
+    RECT_PREP,
     RADIAL_BURST,
     SCORCH_ZONE,
     LAIR_STAGNATION,
