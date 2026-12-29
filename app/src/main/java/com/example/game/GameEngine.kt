@@ -15,20 +15,33 @@ import com.example.game.combat.EnemyAttackGeometry
 import com.example.game.combat.EnemyAttackRuntimeState
 import com.example.game.combat.EnemyAttackSpec
 import com.example.game.combat.ActiveKnockback
+import com.example.game.combat.EnemyKnockbackResolution
 import com.example.game.combat.KnockbackConfig
 import com.example.game.combat.KnockbackMath
 import com.example.game.combat.LiveAbilityCooldownCalculator
 import com.example.game.combat.MultiAttackEnemyCatalog
 import com.example.game.combat.MultiAttackEnemyConfig
 import com.example.game.combat.NeutralAbility
+import com.example.game.combat.NeutralAbilitySpecs
 import com.example.game.combat.NeutralGestureMapping
 import com.example.game.combat.PendingLiveCast
+import com.example.game.combat.PlayerKnockbackResolution
 import com.example.game.combat.StoneguardState
 import com.example.game.combat.TRAINING_CHARACTER_LEVEL_PRESETS
 import com.example.game.combat.TrainingAbilityPreset
 import com.example.game.combat.WallRecoveryInputBuffer
+import com.example.game.equipment.DebugEquipmentCatalog
+import com.example.game.equipment.EquipmentChangePermission
+import com.example.game.equipment.EquipmentItem
+import com.example.game.equipment.EquipmentLoadout
+import com.example.game.equipment.EquipmentModifierResolver
+import com.example.game.equipment.EquipmentPermissionEvaluator
+import com.example.game.equipment.EquipmentSlot
+import com.example.game.equipment.LiveBaseAbilitySpecs
+import com.example.game.equipment.ResolvedAbilitySpec
 import com.example.game.movement.CollisionSystem
 import com.example.game.progression.CharacterStatsCalculator
+import com.example.game.progression.ExperienceRewardCalculator
 import com.example.game.progression.PermanentCharacterStats
 import kotlin.math.max
 import kotlin.math.min
@@ -94,7 +107,12 @@ data class GameWorldFrame(
     val isTrainingRoomExitLocked: Boolean = false,
     val earthProgression: EarthProgressionSummary? = null,
     val enemyStoneguardTempHp: Int = 0,
-    val enemyStoneguardRemainingSec: Float = 0f
+    val enemyStoneguardRemainingSec: Float = 0f,
+    val equipmentLoadout: EquipmentLoadout = EquipmentLoadout(),
+    val equipmentPermission: EquipmentChangePermission = EquipmentChangePermission.ALLOWED,
+    val characterXpProgress: Float = 0f,
+    val simulationElapsedSec: Float = 0f,
+    val isPlayerMoving: Boolean = false
 )
 
 sealed interface EngineEvent {
@@ -127,6 +145,8 @@ sealed interface EngineEvent {
         val isPlayer: Boolean,
         val enemyId: Int?
     ) : EngineEvent
+    data class PlayerDamaged(val amount: Int) : EngineEvent
+    data class BossDoorLocked(val lockReason: String) : EngineEvent
 }
 
 enum class GameSoundEffect {
@@ -224,6 +244,13 @@ class GameEngine @JvmOverloads constructor(
     private val enemyKnockbacks = mutableMapOf<Int, ActiveKnockback>()
     private var earthProgression: EarthProgressionSession? = null
     private val enemyAttackStates = mutableMapOf<Int, EnemyAttackRuntimeState>()
+    private val cooldownScratchKeys = mutableListOf<ElementType>()
+    private var cachedUnlockedStrongBossIds: Set<String>? = null
+    private var cachedUnlockedStrongElements: Set<ElementType> = emptySet()
+    private var lastExitLockedState: Boolean = false
+    private var equipmentLoadout: EquipmentLoadout = EquipmentLoadout()
+    private var simulationElapsedSec: Float = 0f
+    private var isPlayerMovingThisTick: Boolean = false
 
     init {
         loadZoneInternal(zone.id, zone.defaultSpawn)
@@ -304,13 +331,13 @@ class GameEngine @JvmOverloads constructor(
         }
         if (composureRemainingSec <= 0f) return baseStats
         return baseStats.copy(
-            defenseHundredths = DebugTrainingRoom.applyComposureBonusHundredths(
+            defenseHundredths = NeutralAbilitySpecs.applyComposureBonusHundredths(
                 baseStats.defenseHundredths
             ),
-            closeAttackHundredths = DebugTrainingRoom.applyComposureBonusHundredths(
+            closeAttackHundredths = NeutralAbilitySpecs.applyComposureBonusHundredths(
                 baseStats.closeAttackHundredths
             ),
-            farAttackHundredths = DebugTrainingRoom.applyComposureBonusHundredths(
+            farAttackHundredths = NeutralAbilitySpecs.applyComposureBonusHundredths(
                 baseStats.farAttackHundredths
             )
         )
@@ -350,6 +377,77 @@ class GameEngine @JvmOverloads constructor(
 
     fun setKnockbackConfig(config: KnockbackConfig) {
         knockbackConfig = config
+    }
+
+    private fun activeWeaponForCurrentMode(): EquipmentItem? {
+        if (!isLiveNeutralCombatActive()) return null
+        if (activeTrainingEncounter == TrainingEncounter.OPENING_SEQUENCE) return null
+        return equipmentLoadout.equippedWeapon()
+    }
+
+    fun equipmentLoadoutSnapshot(): EquipmentLoadout = equipmentLoadout
+
+    fun evaluateEquipmentChangePermission(
+        allowTrainingDummyException: Boolean = isLiveNeutralCombatActive()
+    ): EquipmentChangePermission {
+        val dummyAllowed = allowTrainingDummyException &&
+            debugTrainingRoomEnabled &&
+            zone.id == DebugTrainingRoom.ZONE_ID
+        val session = trainingProgression
+        val isWaveLocked = isLiveNeutralCombatActive() &&
+            session != null &&
+            (session.interWaveTimerSec > 0f || !trainingEncounterComplete)
+        return EquipmentPermissionEvaluator.evaluate(
+            enemies = enemies,
+            allowTrainingDummyException = dummyAllowed,
+            isEncounterWaveLocked = isWaveLocked,
+            isAttackCommitted = pendingLiveCast != null,
+            isDisplacementUnresolved = playerKnockback != null || trainingPlayerStaggerSec > 0f,
+            isDefeated = defeatHoldRemainingSec > 0f || (isLiveNeutralCombatActive() && trainingDefeatResetSec > 0f)
+        )
+    }
+
+    fun setSyntheticEquipmentOwned(item: EquipmentItem, owned: Boolean): EquipmentChangePermission {
+        if (!debugTrainingRoomEnabled) {
+            return EquipmentChangePermission(false, "Debug equipment is disabled.")
+        }
+        if (!owned && equipmentLoadout.isEquipped(item.id)) {
+            val permission = evaluateEquipmentChangePermission()
+            if (!permission.allowed) return permission
+        }
+        equipmentLoadout = equipmentLoadout.withOwned(item.id, owned)
+        return EquipmentChangePermission.ALLOWED
+    }
+
+    fun equipItem(itemId: String): EquipmentChangePermission {
+        if (!equipmentLoadout.isOwned(itemId)) {
+            return EquipmentChangePermission(false, "Item is not owned.")
+        }
+        val item = DebugEquipmentCatalog.findById(itemId)
+            ?: return EquipmentChangePermission(false, "Unknown equipment item.")
+        val permission = evaluateEquipmentChangePermission()
+        if (!permission.allowed) return permission
+        equipmentLoadout = equipmentLoadout.withEquipped(item)
+        return EquipmentChangePermission.ALLOWED
+    }
+
+    fun unequipSlot(slot: EquipmentSlot): EquipmentChangePermission {
+        if (equipmentLoadout.equippedId(slot) == null) {
+            return EquipmentChangePermission.ALLOWED
+        }
+        val permission = evaluateEquipmentChangePermission()
+        if (!permission.allowed) return permission
+        equipmentLoadout = equipmentLoadout.withoutSlot(slot)
+        return EquipmentChangePermission.ALLOWED
+    }
+
+    fun previewResolvedAbility(
+        element: ElementType,
+        gesture: CombatKeyGesture,
+        weapon: EquipmentItem?
+    ): ResolvedAbilitySpec? {
+        val base = LiveBaseAbilitySpecs.baseFor(element, gesture) ?: return null
+        return EquipmentModifierResolver.resolveAbility(base, weapon)
     }
 
     fun setTrainingCharacterLevelPreset(level: Int): Boolean {
@@ -428,6 +526,43 @@ class GameEngine @JvmOverloads constructor(
         elementCooldownMax.remove(element)
     }
 
+    internal fun setNeutralLevelForTest(level: Int) {
+        trainingProgression?.setNeutralLevelForTest(level)
+    }
+
+    internal fun setEarthLevelForTest(level: Int) {
+        earthProgression?.setEarthLevelForTest(level)
+    }
+
+    internal fun setDefenseTrainingPointsForTest(rawPoints: Long) {
+        trainingProgression?.setDefenseTrainingPointsForTest(rawPoints)
+        earthProgression?.setDefenseTrainingPointsForTest(rawPoints)
+    }
+
+    internal fun triggerIncomingHitForTest(
+        attackStatHundredths: Long,
+        abilityPower: Double,
+        attackingElementLevel: Int,
+        knockbackUnits: Float,
+        knockbackOrigin: Vec2
+    ): List<EngineEvent> {
+        val events = mutableListOf<EngineEvent>()
+        applyIncomingTrainingDamageToPlayer(
+            attackStatHundredths = attackStatHundredths,
+            abilityPower = abilityPower,
+            attackingElementLevel = attackingElementLevel,
+            knockbackUnits = knockbackUnits,
+            knockbackOrigin = knockbackOrigin,
+            events = events
+        )
+        return events
+    }
+
+    internal fun moveInputForTest(): Vec2 = moveInput
+
+    internal fun pendingLiveCastAttackingElementLevelForTest(): Int? =
+        pendingLiveCast?.attackingElementLevel
+
     /**
      * Cleanly cancels an active windup cast without applying unreleased damage,
      * spawning a projectile, or consuming the attack's completed cooldown.
@@ -451,7 +586,7 @@ class GameEngine @JvmOverloads constructor(
     fun castLiveAbility(element: ElementType, gesture: CombatKeyGesture): Boolean {
         if (!isLiveNeutralCombatActive()) return false
         if (defeatHoldRemainingSec > 0f || trainingDefeatResetSec > 0f) return false
-        if (trainingPlayerStaggerSec > 0f) return false
+        if (trainingPlayerStaggerSec > 0f || playerKnockback != null) return false
         val activeLoadout = liveCombatLoadout()
         if (!activeLoadout.isEquipped(element)) return false
         val gestureUnlocked = if (activeTrainingEncounter == TrainingEncounter.EARTH_PROGRESSION) {
@@ -474,7 +609,7 @@ class GameEngine @JvmOverloads constructor(
     fun castNeutralAbility(ability: NeutralAbility): Boolean {
         if (!isLiveNeutralCombatActive()) return false
         if (defeatHoldRemainingSec > 0f || trainingDefeatResetSec > 0f) return false
-        if (trainingPlayerStaggerSec > 0f) return false
+        if (trainingPlayerStaggerSec > 0f || playerKnockback != null) return false
         if (pendingLiveCast != null) return false
         if (neutralCastLockSec > 0f) return false
         if ((elementCooldowns[ElementType.NEUTRAL] ?: 0f) > 0f) return false
@@ -495,7 +630,11 @@ class GameEngine @JvmOverloads constructor(
     }
 
     private fun startEarthStonebreakerWindUp(): Boolean {
-        val dir = resolveNeutralAimDirection(EarthAbilitySpecs.STONEBREAKER_REACH_UNITS + 70f)
+        val resolved = EquipmentModifierResolver.resolveAbility(
+            base = LiveBaseAbilitySpecs.EARTH_STONEBREAKER,
+            equippedWeapon = activeWeaponForCurrentMode()
+        )
+        val dir = resolveNeutralAimDirection(resolved.reachUnits + 70f)
         val stats = currentNeutralCombatStats()
         val castId = nextEntityId++
         val effectId = nextEntityId++
@@ -505,15 +644,18 @@ class GameEngine @JvmOverloads constructor(
             gesture = CombatKeyGesture.TAP,
             earthAbility = EarthAbility.STONEBREAKER,
             committedFacing = dir,
-            remainingWindUpSec = EarthAbilitySpecs.STONEBREAKER_WINDUP_SEC,
-            totalWindUpSec = EarthAbilitySpecs.STONEBREAKER_WINDUP_SEC,
-            moveSpeedFactor = EarthAbilitySpecs.STONEBREAKER_WINDUP_MOVE_FACTOR,
-            postReleaseCastLockSec = EarthAbilitySpecs.STONEBREAKER_CAST_LOCK_SEC,
-            releaseCooldownSec = EarthAbilitySpecs.STONEBREAKER_COOLDOWN_SEC,
+            remainingWindUpSec = resolved.windUpSec,
+            totalWindUpSec = resolved.windUpSec,
+            moveSpeedFactor = resolved.moveSpeedFactor,
+            postReleaseCastLockSec = resolved.castLockSec,
+            releaseCooldownSec = resolved.cooldownSec,
             attackStatHundredths = stats.closeAttackHundredths,
-            abilityPower = EarthAbilitySpecs.STONEBREAKER_POWER,
-            attackingElementLevel = EarthAbilitySpecs.EARTH_TEST_ELEMENT_LEVEL,
-            knockbackTargetUnits = EarthAbilitySpecs.STONEBREAKER_KNOCKBACK_TARGET_UNITS
+            abilityPower = resolved.power,
+            attackingElementLevel = resolveLiveAttackingElementLevel(ElementType.EARTH),
+            knockbackTargetUnits = resolved.knockbackUnits,
+            reachUnits = resolved.reachUnits,
+            widthUnits = resolved.widthUnits,
+            impactVisualSec = resolved.impactVisualSec
         )
         pendingLiveCastEffectId = effectId
         groundEffects += GroundEffectEntity(
@@ -522,13 +664,13 @@ class GameEngine @JvmOverloads constructor(
             element = ElementType.EARTH,
             position = playerPos,
             facing = dir,
-            radius = EarthAbilitySpecs.STONEBREAKER_REACH_UNITS,
-            remainingSec = EarthAbilitySpecs.STONEBREAKER_WINDUP_SEC,
-            totalSec = EarthAbilitySpecs.STONEBREAKER_WINDUP_SEC,
+            radius = resolved.reachUnits,
+            remainingSec = resolved.windUpSec,
+            totalSec = resolved.windUpSec,
             damage = 0,
             fromPlayer = true,
-            length = EarthAbilitySpecs.STONEBREAKER_REACH_UNITS,
-            width = EarthAbilitySpecs.STONEBREAKER_WIDTH_UNITS
+            length = resolved.reachUnits,
+            width = resolved.widthUnits
         )
         return true
     }
@@ -551,7 +693,7 @@ class GameEngine @JvmOverloads constructor(
             releaseCooldownSec = EarthAbilitySpecs.BOULDER_TOSS_COOLDOWN_SEC,
             attackStatHundredths = stats.farAttackHundredths,
             abilityPower = EarthAbilitySpecs.BOULDER_TOSS_POWER,
-            attackingElementLevel = EarthAbilitySpecs.EARTH_TEST_ELEMENT_LEVEL,
+            attackingElementLevel = resolveLiveAttackingElementLevel(ElementType.EARTH),
             knockbackTargetUnits = EarthAbilitySpecs.BOULDER_TOSS_KNOCKBACK_TARGET_UNITS
         )
         pendingLiveCastEffectId = effectId
@@ -591,6 +733,14 @@ class GameEngine @JvmOverloads constructor(
 
         when (cast.earthAbility) {
             EarthAbility.STONEBREAKER -> {
+                val reach = if (cast.reachUnits > 0f) cast.reachUnits else EarthAbilitySpecs.STONEBREAKER_REACH_UNITS
+                val width = if (cast.widthUnits > 0f) cast.widthUnits else EarthAbilitySpecs.STONEBREAKER_WIDTH_UNITS
+                val halfWidth = width * 0.5f
+                val visualSec = if (cast.impactVisualSec > 0f) {
+                    cast.impactVisualSec
+                } else {
+                    EarthAbilitySpecs.STONEBREAKER_IMPACT_VISUAL_SEC
+                }
                 events += EngineEvent.SoundTriggered(GameSoundEffect.CAST_CLOSE)
                 groundEffects += GroundEffectEntity(
                     id = nextEntityId++,
@@ -598,13 +748,13 @@ class GameEngine @JvmOverloads constructor(
                     element = ElementType.EARTH,
                     position = playerPos,
                     facing = cast.committedFacing,
-                    radius = EarthAbilitySpecs.STONEBREAKER_REACH_UNITS,
-                    remainingSec = EarthAbilitySpecs.STONEBREAKER_IMPACT_VISUAL_SEC,
-                    totalSec = EarthAbilitySpecs.STONEBREAKER_IMPACT_VISUAL_SEC,
+                    radius = reach,
+                    remainingSec = visualSec,
+                    totalSec = visualSec,
                     damage = 0,
                     fromPlayer = true,
-                    length = EarthAbilitySpecs.STONEBREAKER_REACH_UNITS,
-                    width = EarthAbilitySpecs.STONEBREAKER_WIDTH_UNITS
+                    length = reach,
+                    width = width
                 )
                 lastKnockbackTargetUnits = cast.knockbackTargetUnits
                 val hitIds = mutableSetOf<Int>()
@@ -614,8 +764,8 @@ class GameEngine @JvmOverloads constructor(
                     val inRect = CollisionSystem.intersectsOrientedRectCircle(
                         origin = playerPos,
                         direction = cast.committedFacing,
-                        reach = EarthAbilitySpecs.STONEBREAKER_REACH_UNITS,
-                        halfWidth = EarthAbilitySpecs.STONEBREAKER_HALF_WIDTH_UNITS,
+                        reach = reach,
+                        halfWidth = halfWidth,
                         circleCenter = enemy.position,
                         circleRadius = enemy.radius
                     )
@@ -702,10 +852,15 @@ class GameEngine @JvmOverloads constructor(
     }
 
     private fun castNeutralStrike(): Boolean {
-        val dir = resolveNeutralAimDirection(DebugTrainingRoom.STRIKE_REACH_UNITS + 70f)
+        val resolved = EquipmentModifierResolver.resolveAbility(
+            base = LiveBaseAbilitySpecs.NEUTRAL_STRIKE,
+            equippedWeapon = activeWeaponForCurrentMode()
+        )
+        val dir = resolveNeutralAimDirection(resolved.reachUnits + 70f)
         val stats = currentNeutralCombatStats()
-        applySharedNeutralCooldown(DebugTrainingRoom.STRIKE_COOLDOWN_SEC)
-        neutralCastLockSec = DebugTrainingRoom.STRIKE_CAST_LOCK_SEC
+        val attackingElementLevel = resolveLiveAttackingElementLevel(ElementType.NEUTRAL)
+        applySharedNeutralCooldown(resolved.cooldownSec)
+        neutralCastLockSec = resolved.castLockSec
         queuedEvents += EngineEvent.SoundTriggered(GameSoundEffect.CAST_CLOSE)
 
         groundEffects += GroundEffectEntity(
@@ -714,14 +869,17 @@ class GameEngine @JvmOverloads constructor(
             element = ElementType.NEUTRAL,
             position = playerPos,
             facing = dir,
-            radius = DebugTrainingRoom.STRIKE_REACH_UNITS,
-            remainingSec = DebugTrainingRoom.STRIKE_VISUAL_DURATION_SEC,
-            totalSec = DebugTrainingRoom.STRIKE_VISUAL_DURATION_SEC,
+            radius = resolved.reachUnits,
+            remainingSec = resolved.impactVisualSec,
+            totalSec = resolved.impactVisualSec,
             damage = 0,
             fromPlayer = true,
-            length = DebugTrainingRoom.STRIKE_REACH_UNITS,
-            width = DebugTrainingRoom.STRIKE_WIDTH_UNITS
+            length = resolved.reachUnits,
+            width = resolved.widthUnits
         )
+        if (resolved.knockbackUnits > 0f) {
+            lastKnockbackTargetUnits = resolved.knockbackUnits
+        }
 
         val hitIds = mutableSetOf<Int>()
         for (ei in enemies.indices) {
@@ -730,8 +888,8 @@ class GameEngine @JvmOverloads constructor(
             val inRect = CollisionSystem.intersectsOrientedRectCircle(
                 origin = playerPos,
                 direction = dir,
-                reach = DebugTrainingRoom.STRIKE_REACH_UNITS,
-                halfWidth = DebugTrainingRoom.STRIKE_HALF_WIDTH_UNITS,
+                reach = resolved.reachUnits,
+                halfWidth = resolved.halfWidthUnits,
                 circleCenter = enemy.position,
                 circleRadius = enemy.radius
             )
@@ -740,10 +898,18 @@ class GameEngine @JvmOverloads constructor(
                 continue
             }
             hitIds += enemy.id
+            val kbDir = if (enemy.position.distanceTo(playerPos) > 0.001f) {
+                (enemy.position - playerPos).normalized()
+            } else {
+                dir.normalized()
+            }
             applyNeutralTrainingDamage(
                 index = ei,
                 attackStatHundredths = stats.closeAttackHundredths,
-                abilityPower = DebugTrainingRoom.STRIKE_POWER,
+                abilityPower = resolved.power,
+                attackingElementLevel = attackingElementLevel,
+                knockbackTargetUnits = resolved.knockbackUnits,
+                knockbackDirection = kbDir,
                 events = queuedEvents
             )
             if (pendingTrainingClearOnWaveEnd) break
@@ -753,10 +919,11 @@ class GameEngine @JvmOverloads constructor(
     }
 
     private fun castNeutralSlingshot(): Boolean {
-        val dir = resolveNeutralAimDirection(DebugTrainingRoom.SLINGSHOT_MAX_RANGE_UNITS)
+        val dir = resolveNeutralAimDirection(NeutralAbilitySpecs.SLINGSHOT_MAX_RANGE_UNITS)
         val stats = currentNeutralCombatStats()
-        applySharedNeutralCooldown(DebugTrainingRoom.SLINGSHOT_COOLDOWN_SEC)
-        neutralCastLockSec = DebugTrainingRoom.SLINGSHOT_CAST_LOCK_SEC
+        val attackingElementLevel = resolveLiveAttackingElementLevel(ElementType.NEUTRAL)
+        applySharedNeutralCooldown(NeutralAbilitySpecs.SLINGSHOT_COOLDOWN_SEC)
+        neutralCastLockSec = NeutralAbilitySpecs.SLINGSHOT_CAST_LOCK_SEC
         queuedEvents += EngineEvent.SoundTriggered(GameSoundEffect.CAST_FAR)
 
         projectiles += ProjectileEntity(
@@ -764,25 +931,44 @@ class GameEngine @JvmOverloads constructor(
             fromPlayer = true,
             element = ElementType.NEUTRAL,
             position = playerPos,
-            velocity = dir * DebugTrainingRoom.SLINGSHOT_SPEED_UNITS_PER_SEC,
-            radius = DebugTrainingRoom.SLINGSHOT_PROJECTILE_RADIUS,
+            velocity = dir * NeutralAbilitySpecs.SLINGSHOT_SPEED_UNITS_PER_SEC,
+            radius = NeutralAbilitySpecs.SLINGSHOT_PROJECTILE_RADIUS,
             damage = 0,
-            remainingDistance = DebugTrainingRoom.SLINGSHOT_MAX_RANGE_UNITS,
+            remainingDistance = NeutralAbilitySpecs.SLINGSHOT_MAX_RANGE_UNITS,
             piercing = false,
             statusEffect = SpellStatusEffect.NONE,
             aoeOnHitRadius = 0f,
             visual = ProjectileVisual.ORB,
             isNeutralTrainingProjectile = true,
             neutralAttackHundredths = stats.farAttackHundredths,
-            neutralAbilityPower = DebugTrainingRoom.SLINGSHOT_POWER
+            neutralAbilityPower = NeutralAbilitySpecs.SLINGSHOT_POWER,
+            liveAttackElement = ElementType.NEUTRAL,
+            liveAttackElementLevel = attackingElementLevel,
+            liveAttackEffectiveness = NeutralAbilitySpecs.BASELINE_EFFECTIVENESS
         )
         return true
     }
 
+    private fun resolveLiveAttackingElementLevel(element: ElementType): Int = when (element) {
+        ElementType.NEUTRAL -> trainingProgression?.neutralTrack?.level
+            ?: NeutralAbilitySpecs.BASELINE_ELEMENT_LEVEL
+        ElementType.EARTH -> earthProgression?.earthTrack?.level
+            ?: EarthAbilitySpecs.EARTH_TEST_ELEMENT_LEVEL
+        else -> NeutralAbilitySpecs.BASELINE_ELEMENT_LEVEL
+    }
+
+    private fun currentEarnedDefenseTrainingRanks(): Long = when (activeTrainingEncounter) {
+        TrainingEncounter.OPENING_SEQUENCE ->
+            trainingProgression?.training?.toCharacterTrainingRanks()?.defenseRanks ?: 0L
+        TrainingEncounter.EARTH_PROGRESSION ->
+            earthProgression?.training?.toCharacterTrainingRanks()?.defenseRanks ?: 0L
+        else -> 0L
+    }
+
     private fun castNeutralComposure(): Boolean {
-        applySharedNeutralCooldown(DebugTrainingRoom.COMPOSURE_COOLDOWN_SEC)
-        neutralCastLockSec = DebugTrainingRoom.COMPOSURE_CAST_LOCK_SEC
-        composureRemainingSec = DebugTrainingRoom.COMPOSURE_DURATION_SEC
+        applySharedNeutralCooldown(NeutralAbilitySpecs.COMPOSURE_COOLDOWN_SEC)
+        neutralCastLockSec = NeutralAbilitySpecs.COMPOSURE_CAST_LOCK_SEC
+        composureRemainingSec = NeutralAbilitySpecs.COMPOSURE_DURATION_SEC
         spawnFloatingText("COMPOSURE", playerPos + Vec2(0f, -38f), GamePalette.NEUTRAL_GRAY)
         queuedEvents += EngineEvent.SoundTriggered(GameSoundEffect.HEAL)
         return true
@@ -925,7 +1111,16 @@ class GameEngine @JvmOverloads constructor(
                 enemies += TrainingCombat.spawnEncounter(activeTrainingEncounter) { nextEntityId++ }
             }
         }
+        syncExitLockTransitionEvent(lockReason = activeTrainingEncounter.displayName)
         showBanner(bannerText, 2.2f)
+    }
+
+    private fun syncExitLockTransitionEvent(lockReason: String) {
+        val nowLocked = isTrainingRoomExitLocked()
+        if (nowLocked && !lastExitLockedState) {
+            queuedEvents += EngineEvent.BossDoorLocked(lockReason)
+        }
+        lastExitLockedState = nowLocked
     }
 
     private fun clearKnockbackState() {
@@ -962,6 +1157,7 @@ class GameEngine @JvmOverloads constructor(
         elementCooldownMax.remove(ElementType.NEUTRAL)
         elementCooldowns.remove(ElementType.EARTH)
         elementCooldownMax.remove(ElementType.EARTH)
+        equipmentLoadout = EquipmentLoadout()
     }
 
     fun setDebugTrainingRoomEnabled(enabled: Boolean): Boolean {
@@ -1293,6 +1489,8 @@ class GameEngine @JvmOverloads constructor(
 
     fun tick(dtRaw: Float): List<EngineEvent> {
         val dt = dtRaw.coerceIn(0.001f, 0.05f)
+        simulationElapsedSec += dt
+        isPlayerMovingThisTick = false
         val events = mutableListOf<EngineEvent>()
         if (queuedEvents.isNotEmpty()) {
             events += queuedEvents
@@ -1339,14 +1537,18 @@ class GameEngine @JvmOverloads constructor(
         }
 
         val cdTickRate = if (inStagnation) 0.55f else 1f
-        val keys = elementCooldowns.keys.toList()
-        for (key in keys) {
-            val rem = (elementCooldowns[key] ?: 0f) - dt * cdTickRate
-            if (rem <= 0f) {
-                elementCooldowns.remove(key)
-                elementCooldownMax.remove(key)
-            } else {
-                elementCooldowns[key] = rem
+        if (elementCooldowns.isNotEmpty()) {
+            cooldownScratchKeys.clear()
+            cooldownScratchKeys.addAll(elementCooldowns.keys)
+            for (i in cooldownScratchKeys.indices) {
+                val key = cooldownScratchKeys[i]
+                val rem = (elementCooldowns[key] ?: 0f) - dt * cdTickRate
+                if (rem <= 0f) {
+                    elementCooldowns.remove(key)
+                    elementCooldownMax.remove(key)
+                } else {
+                    elementCooldowns[key] = rem
+                }
             }
         }
         if (globalCastLockSec > 0f) {
@@ -1429,8 +1631,10 @@ class GameEngine @JvmOverloads constructor(
             if (trainingDefeatResetSec > 0f) return events
         } else if (moveInput.length() > 0.05f) {
             playerFacing = moveInput.normalized()
+            val prevPos = playerPos
             val step = moveInput * (basePlayerSpeed * dt)
             playerPos = moveWithCollision(playerPos, 18f, step)
+            isPlayerMovingThisTick = playerPos.distanceTo(prevPos) > 0.01f
         }
 
         if (isLiveNeutralCombatActive() && trainingPlayerStaggerSec <= 0f) {
@@ -1539,6 +1743,26 @@ class GameEngine @JvmOverloads constructor(
         return events
     }
 
+    private fun computeSweptProjectileStep(
+        p: ProjectileEntity,
+        delta: Vec2,
+        traveled: Float
+    ): Pair<Vec2, Float?> {
+        val clampedTraveled = min(traveled, max(0f, p.remainingDistance))
+        val stepEnd = if (traveled > 1e-6f) {
+            p.position + delta * (clampedTraveled / traveled)
+        } else {
+            p.position
+        }
+        val obsT = CollisionSystem.segmentObstacleHitFraction(
+            start = p.position,
+            end = stepEnd,
+            obstacles = zone.obstacles,
+            padding = p.radius
+        )
+        return stepEnd to obsT
+    }
+
     private fun updateProjectiles(dt: Float, events: MutableList<EngineEvent>) {
         val toRemove = mutableListOf<Int>()
         for (i in projectiles.indices) {
@@ -1547,18 +1771,7 @@ class GameEngine @JvmOverloads constructor(
             val delta = p.velocity * dt
             val traveled = delta.length()
             if (p.isNeutralTrainingProjectile) {
-                val clampedTraveled = min(traveled, max(0f, p.remainingDistance))
-                val stepEnd = if (traveled > 1e-6f) {
-                    p.position + delta * (clampedTraveled / traveled)
-                } else {
-                    p.position
-                }
-                val obsT = CollisionSystem.segmentObstacleHitFraction(
-                    start = p.position,
-                    end = stepEnd,
-                    obstacles = zone.obstacles,
-                    padding = p.radius
-                )
+                val (stepEnd, obsT) = computeSweptProjectileStep(p, delta, traveled)
                 var bestEnemyIdx = -1
                 var bestEnemyT = Float.MAX_VALUE
                 for (ei in enemies.indices) {
@@ -1576,7 +1789,7 @@ class GameEngine @JvmOverloads constructor(
                     }
                 }
                 if (bestEnemyIdx >= 0 && (obsT == null || bestEnemyT <= obsT)) {
-                    val projDir = if (p.velocity.length() > 1e-4f) p.velocity.normalized() else Vec2(0f, -1f)
+                    val projDir = if (traveled > 1e-4f) p.velocity.normalized() else Vec2(0f, -1f)
                     applyLiveTrainingDamage(
                         index = bestEnemyIdx,
                         attackStatHundredths = p.neutralAttackHundredths,
@@ -1607,18 +1820,7 @@ class GameEngine @JvmOverloads constructor(
             }
 
             if (p.isEnemyTrainingProjectile) {
-                val clampedTraveled = min(traveled, max(0f, p.remainingDistance))
-                val stepEnd = if (traveled > 1e-6f) {
-                    p.position + delta * (clampedTraveled / traveled)
-                } else {
-                    p.position
-                }
-                val obsT = CollisionSystem.segmentObstacleHitFraction(
-                    start = p.position,
-                    end = stepEnd,
-                    obstacles = zone.obstacles,
-                    padding = p.radius
-                )
+                val (stepEnd, obsT) = computeSweptProjectileStep(p, delta, traveled)
                 val playerHitT = CollisionSystem.segmentCircleHitFraction(
                     start = p.position,
                     end = stepEnd,
@@ -1700,7 +1902,9 @@ class GameEngine @JvmOverloads constructor(
         if (pendingTrainingClearOnWaveEnd) {
             flushPendingTrainingClear()
         } else {
-            for (idx in toRemove.sortedDescending()) {
+            // toRemove is strictly ascending, so reverse iteration avoids sorting allocations.
+            for (ri in toRemove.indices.reversed()) {
+                val idx = toRemove[ri]
                 if (idx in projectiles.indices) {
                     projectiles.removeAt(idx)
                 }
@@ -1998,56 +2202,7 @@ class GameEngine @JvmOverloads constructor(
         var enemy = initial.copy(attackCooldown = max(0f, initial.attackCooldown - dt))
 
         // Process active physical knockback displacement and wall impact before AI actions.
-        val activeKb = enemyKnockbacks[enemy.id]
-        if (activeKb != null) {
-            val (nextKb, kbStep) = activeKb.advanceDisplacement(dt)
-            if (kbStep > 0f) {
-                val moveRes = moveWithCollisionDetailed(
-                    pos = enemy.position,
-                    radius = enemy.radius,
-                    delta = activeKb.direction * kbStep,
-                    preferredDirection = activeKb.direction
-                )
-                enemy = enemy.copy(position = moveRes.position)
-                val kbIntoWall = (activeKb.direction.x * moveRes.wallNormal.x +
-                    activeKb.direction.y * moveRes.wallNormal.y) < -0.15f
-                if (moveRes.hitAny && !activeKb.wallContacted) {
-                    enemyKnockbacks.remove(enemy.id)
-                    if (nextKb.qualifiesForWallImpact(knockbackConfig.minWallImpactQualifyingUnits) && kbIntoWall) {
-                        val newHp = max(0, enemy.hp - nextKb.wallImpactDamage)
-                        enemy = enemy.copy(
-                            hp = newHp,
-                            staggerTimer = max(enemy.staggerTimer, nextKb.wallImpactStaggerSec)
-                        )
-                        spawnFloatingText(
-                            "WALL -${nextKb.wallImpactDamage}",
-                            enemy.position + Vec2(0f, -34f),
-                            GamePalette.CRIMSON_DANGER
-                        )
-                        events += EngineEvent.WallImpactOccurred(
-                            isPlayer = false,
-                            enemyId = enemy.id,
-                            damage = nextKb.wallImpactDamage,
-                            staggerSec = nextKb.wallImpactStaggerSec
-                        )
-                        enemies[index] = enemy
-                        if (newHp <= 0) {
-                            handleTrainingEnemyDefeated(enemy)
-                            flushPendingTrainingClear()
-                        }
-                        return
-                    }
-                } else if (nextKb.isDisplacementComplete) {
-                    enemyKnockbacks.remove(enemy.id)
-                } else {
-                    enemyKnockbacks[enemy.id] = nextKb
-                }
-            } else if (nextKb.isDisplacementComplete) {
-                enemyKnockbacks.remove(enemy.id)
-            }
-            enemies[index] = enemy
-            return
-        }
+        if (advanceTrainingEnemyKnockback(index, enemy, dt, events)) return
 
         if (enemy.staggerTimer > 0f) {
             enemies[index] = enemy.copy(staggerTimer = max(0f, enemy.staggerTimer - dt))
@@ -2177,56 +2332,7 @@ class GameEngine @JvmOverloads constructor(
         var enemy = initial
 
         // Process active physical knockback displacement and wall impact before AI actions.
-        val activeKb = enemyKnockbacks[enemy.id]
-        if (activeKb != null) {
-            val (nextKb, kbStep) = activeKb.advanceDisplacement(dt)
-            if (kbStep > 0f) {
-                val moveRes = moveWithCollisionDetailed(
-                    pos = enemy.position,
-                    radius = enemy.radius,
-                    delta = activeKb.direction * kbStep,
-                    preferredDirection = activeKb.direction
-                )
-                enemy = enemy.copy(position = moveRes.position)
-                val kbIntoWall = (activeKb.direction.x * moveRes.wallNormal.x +
-                    activeKb.direction.y * moveRes.wallNormal.y) < -0.15f
-                if (moveRes.hitAny && !activeKb.wallContacted) {
-                    enemyKnockbacks.remove(enemy.id)
-                    if (nextKb.qualifiesForWallImpact(knockbackConfig.minWallImpactQualifyingUnits) && kbIntoWall) {
-                        val newHp = max(0, enemy.hp - nextKb.wallImpactDamage)
-                        enemy = enemy.copy(
-                            hp = newHp,
-                            staggerTimer = max(enemy.staggerTimer, nextKb.wallImpactStaggerSec)
-                        )
-                        spawnFloatingText(
-                            "WALL -${nextKb.wallImpactDamage}",
-                            enemy.position + Vec2(0f, -34f),
-                            GamePalette.CRIMSON_DANGER
-                        )
-                        events += EngineEvent.WallImpactOccurred(
-                            isPlayer = false,
-                            enemyId = enemy.id,
-                            damage = nextKb.wallImpactDamage,
-                            staggerSec = nextKb.wallImpactStaggerSec
-                        )
-                        enemies[index] = enemy
-                        if (newHp <= 0) {
-                            handleTrainingEnemyDefeated(enemy)
-                            flushPendingTrainingClear()
-                        }
-                        return
-                    }
-                } else if (nextKb.isDisplacementComplete) {
-                    enemyKnockbacks.remove(enemy.id)
-                } else {
-                    enemyKnockbacks[enemy.id] = nextKb
-                }
-            } else if (nextKb.isDisplacementComplete) {
-                enemyKnockbacks.remove(enemy.id)
-            }
-            enemies[index] = enemy
-            return
-        }
+        if (advanceTrainingEnemyKnockback(index, enemy, dt, events)) return
 
         if (enemy.staggerTimer > 0f) {
             enemies[index] = enemy.copy(staggerTimer = max(0f, enemy.staggerTimer - dt))
@@ -2269,9 +2375,11 @@ class GameEngine @JvmOverloads constructor(
             }
             val nextRem = state.chargeRemainingDist - stepDist
             if (moveRes.hitAny) {
-                // Self-wall collision staggers/damages Trainer but NEVER reduces HP below config.selfWallMinHp (1).
-                val clampedHp = max(config.selfWallMinHp, enemy.hp - chargeSpec.selfWallDamage)
-                val actualSelfDmg = max(0, enemy.hp - clampedHp)
+                val (clampedHp, actualSelfDmg) = MultiAttackEnemyCatalog.resolveChargeWallImpactHp(
+                    currentHp = enemy.hp,
+                    chargeSpec = chargeSpec,
+                    config = config
+                )
                 state.clearActiveAttack()
                 state.startCooldown(chargeSpec)
                 state.globalPaceTimerSec = spec.attackIntervalSec
@@ -2343,14 +2451,18 @@ class GameEngine @JvmOverloads constructor(
                 }
                 if (enemy.trainingTrackTimerSec > 0f) {
                     var nextPos = enemy.position
-                    if (atk.windUpMoveFraction > 0f && distToPlayer > atk.windUpMinPlayerDist && distToPlayer > 0.001f) {
-                        val trackDt = min(dt, enemy.trainingTrackTimerSec)
-                        val maxStep = spec.moveSpeed * atk.windUpMoveFraction * moveMult * trackDt
-                        val clampedStep = min(maxStep, distToPlayer - atk.windUpMinPlayerDist)
-                        if (clampedStep > 0f) {
-                            val dir = (playerPos - enemy.position).normalized()
-                            nextPos = moveWithCollision(enemy.position, enemy.radius, dir * clampedStep)
-                        }
+                    val trackDelta = MultiAttackEnemyCatalog.computeWindUpTrackingDelta(
+                        enemyPos = enemy.position,
+                        playerPos = playerPos,
+                        distToPlayer = distToPlayer,
+                        moveSpeed = spec.moveSpeed,
+                        moveMult = moveMult,
+                        trackTimerSec = enemy.trainingTrackTimerSec,
+                        dt = dt,
+                        attack = atk
+                    )
+                    if (trackDelta.x != 0f || trackDelta.y != 0f) {
+                        nextPos = moveWithCollision(enemy.position, enemy.radius, trackDelta)
                     }
                     val trackedDir = (playerPos - nextPos).normalized()
                     enemy = enemy.copy(
@@ -2449,80 +2561,77 @@ class GameEngine @JvmOverloads constructor(
     }
 
     private fun spawnMultiAttackTelegraph(enemy: EnemyEntity, atk: EnemyAttackSpec) {
-        when (atk.geometry) {
-            EnemyAttackGeometry.MELEE_RECT,
-            EnemyAttackGeometry.CHARGE_LINE -> {
-                groundEffects += GroundEffectEntity(
-                    id = nextEntityId++,
-                    kind = GroundEffectKind.RECT_PREP,
-                    element = ElementType.EARTH,
-                    position = enemy.position,
-                    facing = enemy.facing.normalized(),
-                    radius = atk.reach,
-                    remainingSec = atk.windUpSec,
-                    totalSec = atk.windUpSec,
-                    damage = 0,
-                    fromPlayer = false,
-                    ownerEnemyId = enemy.id,
-                    length = atk.reach,
-                    width = atk.width
-                )
-            }
-            EnemyAttackGeometry.GROUND_CIRCLE -> {
-                groundEffects += GroundEffectEntity(
-                    id = nextEntityId++,
-                    kind = GroundEffectKind.SPELL_TELEGRAPH,
-                    element = ElementType.EARTH,
-                    position = MultiAttackEnemyCatalog.circleTelegraphCenter(enemy, atk),
-                    radius = atk.radius,
-                    remainingSec = atk.windUpSec,
-                    totalSec = atk.windUpSec,
-                    damage = 0,
-                    fromPlayer = false,
-                    ownerEnemyId = enemy.id
-                )
-            }
-            EnemyAttackGeometry.PROJECTILE -> {
-                groundEffects += GroundEffectEntity(
-                    id = nextEntityId++,
-                    kind = GroundEffectKind.SPELL_TELEGRAPH,
-                    element = ElementType.EARTH,
-                    position = enemy.position + enemy.facing.normalized() * 24f,
-                    facing = enemy.facing.normalized(),
-                    radius = atk.projectileRadius,
-                    remainingSec = atk.windUpSec,
-                    totalSec = atk.windUpSec,
-                    damage = 0,
-                    fromPlayer = false,
-                    ownerEnemyId = enemy.id
-                )
-            }
-        }
+        groundEffects += MultiAttackEnemyCatalog.createTelegraphEffect(nextEntityId++, enemy, atk)
     }
 
     private fun updateMultiAttackTelegraph(enemy: EnemyEntity, atk: EnemyAttackSpec) {
         for (gi in groundEffects.indices) {
             val eff = groundEffects[gi]
-            if (eff.ownerEnemyId != enemy.id) continue
-            when {
-                eff.kind == GroundEffectKind.RECT_PREP && !eff.fromPlayer -> {
-                    groundEffects[gi] = eff.copy(position = enemy.position, facing = enemy.facing.normalized())
+            val updated = MultiAttackEnemyCatalog.updateTelegraphEffect(eff, enemy, atk)
+            if (updated !== eff) groundEffects[gi] = updated
+        }
+    }
+
+    private fun advanceTrainingEnemyKnockback(
+        index: Int,
+        initial: EnemyEntity,
+        dt: Float,
+        events: MutableList<EngineEvent>
+    ): Boolean {
+        val activeKb = enemyKnockbacks[initial.id] ?: return false
+        var enemy = initial
+        val (nextKb, kbStep) = activeKb.advanceDisplacement(dt)
+        var hitAny = false
+        var wallNormal = Vec2.Zero
+        if (kbStep > 0f) {
+            val moveRes = moveWithCollisionDetailed(
+                pos = enemy.position,
+                radius = enemy.radius,
+                delta = activeKb.direction * kbStep,
+                preferredDirection = activeKb.direction
+            )
+            enemy = enemy.copy(position = moveRes.position)
+            hitAny = moveRes.hitAny
+            wallNormal = moveRes.wallNormal
+        }
+        when (val resolution = KnockbackMath.resolveEnemyKnockbackStep(activeKb, nextKb, kbStep, hitAny, wallNormal, knockbackConfig)) {
+            is EnemyKnockbackResolution.InProgress -> {
+                if (kbStep > 0f) enemyKnockbacks[enemy.id] = resolution.nextKb
+            }
+            EnemyKnockbackResolution.Completed -> enemyKnockbacks.remove(enemy.id)
+            is EnemyKnockbackResolution.WallImpact -> {
+                enemyKnockbacks.remove(enemy.id)
+                val newHp = max(0, enemy.hp - resolution.damage)
+                enemy = enemy.copy(
+                    hp = newHp,
+                    staggerTimer = max(enemy.staggerTimer, resolution.staggerSec)
+                )
+                spawnFloatingText(
+                    "WALL -${resolution.damage}",
+                    enemy.position + Vec2(0f, -34f),
+                    GamePalette.CRIMSON_DANGER
+                )
+                events += EngineEvent.WallImpactOccurred(
+                    isPlayer = false,
+                    enemyId = enemy.id,
+                    damage = resolution.damage,
+                    staggerSec = resolution.staggerSec
+                )
+                enemies[index] = enemy
+                if (newHp <= 0) {
+                    handleTrainingEnemyDefeated(enemy)
+                    flushPendingTrainingClear()
                 }
-                eff.kind == GroundEffectKind.SPELL_TELEGRAPH && atk.geometry == EnemyAttackGeometry.GROUND_CIRCLE -> {
-                    groundEffects[gi] = eff.copy(position = MultiAttackEnemyCatalog.circleTelegraphCenter(enemy, atk))
-                }
-                eff.kind == GroundEffectKind.SPELL_TELEGRAPH && atk.geometry == EnemyAttackGeometry.PROJECTILE -> {
-                    groundEffects[gi] = eff.copy(
-                        position = enemy.position + enemy.facing.normalized() * 24f,
-                        facing = enemy.facing.normalized()
-                    )
-                }
+                return true
             }
         }
+        enemies[index] = enemy
+        return true
     }
 
     private fun applyTrainingEnemySeparation(dt: Float) {
         if (!isLiveNeutralCombatActive() || trainingDefeatResetSec > 0f) return
+        if (enemies.size <= 1) return
         val snapshot = enemies.toList()
         for (i in enemies.indices) {
             val enemy = enemies[i]
@@ -2578,33 +2687,24 @@ class GameEngine @JvmOverloads constructor(
         )
         playerPos = moveRes.position
 
-        if (moveRes.hitAny) {
-            val kbIntoWall = (activeKb.direction.x * moveRes.wallNormal.x +
-                activeKb.direction.y * moveRes.wallNormal.y) < -0.15f
-            if (nextKb.qualifiesForWallImpact(knockbackConfig.minWallImpactQualifyingUnits) && kbIntoWall) {
-                val preContactRecovered = wallRecoveryInputBuffer.hasRecoveryInputSince(
-                    minTimeSec = trainingClockSec - knockbackConfig.wallRecoveryPreContactSec,
-                    wallNormal = moveRes.wallNormal,
-                    config = knockbackConfig
-                )
-                if (preContactRecovered) {
-                    playerKnockback = null
-                    events += EngineEvent.WallRecoverySucceeded(moveRes.wallNormal)
-                    spawnFloatingText("RECOVER", playerPos + Vec2(0f, -38f), GamePalette.EMERALD_VITAL)
-                } else {
-                    playerKnockback = nextKb.copy(
-                        wallContacted = true,
-                        wallNormal = moveRes.wallNormal,
-                        wallPenaltyWaitSec = knockbackConfig.wallRecoveryPostContactSec
-                    )
-                }
-            } else {
+        when (
+            val resolution = KnockbackMath.resolvePlayerKnockbackStep(
+                nextKb = nextKb,
+                hitAny = moveRes.hitAny,
+                wallNormal = moveRes.wallNormal,
+                trainingClockSec = trainingClockSec,
+                recoveryBuffer = wallRecoveryInputBuffer,
+                config = knockbackConfig
+            )
+        ) {
+            is PlayerKnockbackResolution.Recovered -> {
                 playerKnockback = null
+                events += EngineEvent.WallRecoverySucceeded(resolution.wallNormal)
+                spawnFloatingText("RECOVER", playerPos + Vec2(0f, -38f), GamePalette.EMERALD_VITAL)
             }
-        } else if (nextKb.isDisplacementComplete) {
-            playerKnockback = null
-        } else {
-            playerKnockback = nextKb
+            is PlayerKnockbackResolution.EnterWallGrace -> playerKnockback = resolution.nextKb
+            PlayerKnockbackResolution.Completed -> playerKnockback = null
+            is PlayerKnockbackResolution.InProgress -> playerKnockback = resolution.nextKb
         }
     }
 
@@ -2629,6 +2729,9 @@ class GameEngine @JvmOverloads constructor(
             damage = kb.wallImpactDamage,
             staggerSec = kb.wallImpactStaggerSec
         )
+        if (kb.wallImpactDamage > 0) {
+            events += EngineEvent.PlayerDamaged(kb.wallImpactDamage)
+        }
         if (trainingPlayerHp <= 0) {
             triggerTrainingDefeatReset(events)
         } else {
@@ -2683,7 +2786,8 @@ class GameEngine @JvmOverloads constructor(
             abilityPower = abilityPower,
             attackingElementLevel = attackingElementLevel,
             defenderDefenseHundredths = defenderStats.defenseHundredths,
-            randomSource = neutralRng
+            randomSource = neutralRng,
+            earnedDefenseTrainingRanks = currentEarnedDefenseTrainingRanks()
         )
         val hadShield = stoneguardState.isActive
         val absorbResult = stoneguardState.absorbDamage(dmgLong)
@@ -2703,6 +2807,7 @@ class GameEngine @JvmOverloads constructor(
         if (actualHpDamage > 0L) {
             trainingPlayerHp = max(0L, trainingPlayerHp.toLong() - actualHpDamage).toInt()
             spawnFloatingText("-$actualHpDamage", playerPos + Vec2(0f, -28f), GamePalette.CRIMSON_DANGER)
+            events += EngineEvent.PlayerDamaged(actualHpDamage.toInt())
         }
         screenShake = 4.5f
 
@@ -2919,18 +3024,20 @@ class GameEngine @JvmOverloads constructor(
         index: Int,
         attackStatHundredths: Long,
         abilityPower: Double,
+        attackingElementLevel: Int = resolveLiveAttackingElementLevel(ElementType.NEUTRAL),
+        knockbackTargetUnits: Float = 0f,
+        knockbackDirection: Vec2 = Vec2(0f, -1f),
         events: MutableList<EngineEvent>?
     ) {
-        val attackingElementLevel = trainingProgression?.neutralTrack?.level
-            ?: DebugTrainingRoom.NEUTRAL_PLAYER_ELEMENT_LEVEL
         applyLiveTrainingDamage(
             index = index,
             attackStatHundredths = attackStatHundredths,
             abilityPower = abilityPower,
             attackElement = ElementType.NEUTRAL,
             attackingElementLevel = attackingElementLevel,
-            effectiveness = DebugTrainingRoom.NEUTRAL_EFFECTIVENESS,
-            knockbackTargetUnits = 0f,
+            effectiveness = NeutralAbilitySpecs.BASELINE_EFFECTIVENESS,
+            knockbackTargetUnits = knockbackTargetUnits,
+            knockbackDirection = knockbackDirection,
             events = events
         )
     }
@@ -2944,6 +3051,14 @@ class GameEngine @JvmOverloads constructor(
             val outcome = session.onEnemyDefeated(updated.id, trainingPlayerHp)
             trainingPlayerMaxHp = outcome.updatedMaxHp
             trainingPlayerHp = outcome.updatedCurrentHp
+            val xpWhole = outcome.characterXpGainedUnits / ExperienceRewardCalculator.XP_UNITS_PER_WHOLE_XP
+            if (xpWhole > 0L) {
+                spawnFloatingText(
+                    "+$xpWhole XP",
+                    updated.position + Vec2(0f, -44f),
+                    GamePalette.BURNISHED_GOLD
+                )
+            }
             if (outcome.xpLevelUpEventId > lastXpLevelUpEventId) {
                 lastXpLevelUpEventId = outcome.xpLevelUpEventId
             }
@@ -2963,8 +3078,13 @@ class GameEngine @JvmOverloads constructor(
                     trainingPlayerHp = nextHp
                     trainingEncounterComplete = true
                     if (awarded) {
+                        spawnFloatingText(
+                            "+${EarthProgressionSession.TRAINER_CHARACTER_XP_WHOLE} XP",
+                            updated.position + Vec2(0f, -48f),
+                            GamePalette.BURNISHED_GOLD
+                        )
                         showBanner(
-                            "Trainer defeated! +210 XP · +2 Def Training · Earth Lv 1 (TAP)",
+                            "Trainer defeated! +${EarthProgressionSession.TRAINER_CHARACTER_XP_WHOLE} XP · Earth unlocked",
                             4.0f
                         )
                     }
@@ -2982,6 +3102,7 @@ class GameEngine @JvmOverloads constructor(
                     }
                 }
             }
+            lastExitLockedState = isTrainingRoomExitLocked()
             return
         }
         val anyAlive = enemies.any { it.isTrainingEnemy && it.hp > 0 }
@@ -3215,6 +3336,9 @@ class GameEngine @JvmOverloads constructor(
         screenShake = 5.5f
         val text = if (label != null) "$label -$dmg" else "-$dmg"
         spawnFloatingText(text, playerPos + Vec2(0f, -28f), GamePalette.CRIMSON_DANGER)
+        if (dmg > 0) {
+            queuedEvents += EngineEvent.PlayerDamaged(dmg)
+        }
 
         if (playerHp <= 0) {
             defeatHoldRemainingSec = 1.55f
@@ -3305,6 +3429,7 @@ class GameEngine @JvmOverloads constructor(
         if (enteringTraining) {
             enemies += DebugTrainingRoom.createTrainingTarget(nextEntityId++)
         }
+        lastExitLockedState = isTrainingRoomExitLocked()
 
         zone.enemySpawns.forEach { spawn ->
             val spawnSpec = specOf(spawn.enemyId)
@@ -3406,6 +3531,11 @@ class GameEngine @JvmOverloads constructor(
     }
 
     private fun spawnFloatingText(text: String, pos: Vec2, colorArgb: Long) {
+        if (floatingTexts.size >= MAX_FLOATING_TEXTS) {
+            val evictIndex = floatingTexts.indexOfFirst { !it.text.endsWith(" XP") }
+                .takeIf { it >= 0 } ?: 0
+            floatingTexts.removeAt(evictIndex)
+        }
         floatingTexts += FloatingText(
             id = nextEntityId++,
             text = text,
@@ -3415,14 +3545,40 @@ class GameEngine @JvmOverloads constructor(
         )
     }
 
+    private fun unlockedStrongElementsCached(): Set<ElementType> {
+        if (cachedUnlockedStrongBossIds != defeatedBossIds) {
+            cachedUnlockedStrongBossIds = defeatedBossIds
+            cachedUnlockedStrongElements = ElementType.entries.filter { isStrongUnlocked(it) }.toSet()
+        }
+        return cachedUnlockedStrongElements
+    }
+
+    fun debugCharacterProgressionSnapshot(): DebugCharacterProgressionSnapshot =
+        buildDebugCharacterProgressionSnapshot(
+            isLiveNeutralCombatActive = isLiveNeutralCombatActive(),
+            trainingProgression = trainingProgression,
+            earthProgression = earthProgression,
+            trainingCharacterLevelPreset = trainingCharacterLevelPreset,
+            trainingAbilityPreset = trainingAbilityPreset,
+            activeTrainingEncounter = activeTrainingEncounter,
+            trainingPlayerHp = trainingPlayerHp,
+            trainingPlayerMaxHp = trainingPlayerMaxHp,
+            liveCombatStats = ::currentNeutralCombatStats,
+            campaignZoneTitle = zone.title,
+            campaignPlayerHp = playerHp,
+            campaignPlayerMaxHp = playerMaxHp,
+            unlockedSigilCount = unlockedSigilElements.size,
+            neutralEvolutionRank = SpellCatalog.neutralEvolutionRank(defeatedBossIds)
+        )
+
     fun snapshot(): GameWorldFrame {
         val inStag = groundEffects.any {
             it.kind == GroundEffectKind.LAIR_STAGNATION && it.position.distanceTo(playerPos) <= it.radius
         }
-        val unlockedStrong = ElementType.entries.filter { isStrongUnlocked(it) }.toSet()
+        val unlockedStrong = unlockedStrongElementsCached()
         val exitLocked = isTrainingRoomExitLocked()
-        val activeEnemyGuard = enemies
-            .filter { it.hp > 0 }
+        val livingEnemies = enemies.filter { it.hp > 0 }
+        val activeEnemyGuard = livingEnemies
             .firstNotNullOfOrNull { enemyAttackStates[it.id]?.stoneguard?.takeIf { sg -> sg.isActive } }
         val effectiveElements = if (activeTrainingEncounter == TrainingEncounter.EARTH_PROGRESSION) {
             earthProgression?.liveElements ?: setOf(ElementType.NEUTRAL)
@@ -3443,8 +3599,8 @@ class GameEngine @JvmOverloads constructor(
             wardRemainingSec = wardRemainingSec,
             hasteRemainingSec = hasteBuffSec,
             selectedElement = selectedElement,
-            elementCooldowns = elementCooldowns.toMap(),
-            elementCooldownMax = elementCooldownMax.toMap(),
+            elementCooldowns = if (elementCooldowns.isEmpty()) emptyMap() else elementCooldowns.toMap(),
+            elementCooldownMax = if (elementCooldownMax.isEmpty()) emptyMap() else elementCooldownMax.toMap(),
             unlockedStrongElements = unlockedStrong,
             unlockedSigilElements = unlockedSigilElements,
             neutralEvolutionRank = SpellCatalog.neutralEvolutionRank(defeatedBossIds),
@@ -3453,10 +3609,10 @@ class GameEngine @JvmOverloads constructor(
             globalCastLockMaxSec = globalCastLockMaxSec,
             isDefeatOverlayActive = defeatHoldRemainingSec > 0f,
             defeatCountdownSec = defeatHoldRemainingSec,
-            enemies = enemies.filter { it.hp > 0 },
-            projectiles = projectiles.toList(),
-            groundEffects = groundEffects.toList(),
-            floatingTexts = floatingTexts.toList(),
+            enemies = livingEnemies,
+            projectiles = if (projectiles.isEmpty()) emptyList() else projectiles.toList(),
+            groundEffects = if (groundEffects.isEmpty()) emptyList() else groundEffects.toList(),
+            floatingTexts = if (floatingTexts.isEmpty()) emptyList() else floatingTexts.toList(),
             ambientParticles = ambientParticles.toList(),
             nearbyExit = if (exitLocked) null else zone.exits.firstOrNull { it.position.distanceTo(playerPos) <= it.radius + 12f },
             nearbyInteractable = findNearbyInteractable(),
@@ -3499,7 +3655,22 @@ class GameEngine @JvmOverloads constructor(
             isTrainingRoomExitLocked = exitLocked,
             earthProgression = earthProgression?.toSummary(trainingPlayerHp),
             enemyStoneguardTempHp = activeEnemyGuard?.tempHp ?: 0,
-            enemyStoneguardRemainingSec = activeEnemyGuard?.remainingSec ?: 0f
+            enemyStoneguardRemainingSec = activeEnemyGuard?.remainingSec ?: 0f,
+            equipmentLoadout = equipmentLoadout,
+            equipmentPermission = evaluateEquipmentChangePermission(),
+            characterXpProgress = when {
+                trainingProgression != null ->
+                    trainingProgression!!.characterTrack.progressRatio.toFloat().coerceIn(0f, 1f)
+                earthProgression != null ->
+                    earthProgression!!.characterTrack.progressRatio.toFloat().coerceIn(0f, 1f)
+                else -> 0f
+            },
+            simulationElapsedSec = simulationElapsedSec,
+            isPlayerMoving = isPlayerMovingThisTick
         )
+    }
+
+    companion object {
+        const val MAX_FLOATING_TEXTS: Int = 28
     }
 }

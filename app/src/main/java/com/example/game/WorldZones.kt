@@ -28,7 +28,8 @@ data class ZoneDefinition(
     val enemySpawns: List<EnemySpawn>,
     val compassOrder: Int? = null,
     val compassDescription: String? = null,
-    val compassRegion: String? = null
+    val compassRegion: String? = null,
+    val floorVisualKey: String? = null
 )
 
 enum class ZoneCatalogSource {

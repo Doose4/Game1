@@ -3,17 +3,23 @@ package com.example.ui
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
+import com.example.audio.HapticEffect
+import com.example.audio.HapticPlayer
 import com.example.audio.SoundPlayer
 import com.example.data.CampaignRepository
 import com.example.data.CampaignSave
 import com.example.data.HudTextScale
 import com.example.data.UserSettings
 import com.example.data.UserSettingsStore
+import com.example.game.DebugCharacterProgressionSnapshot
 import com.example.game.DebugTrainingRoom
 import com.example.game.DialogueCatalog
 import com.example.game.DialogueRegistry
 import com.example.game.ElementType
 import com.example.game.EngineEvent
+import com.example.game.FrameTimingSnapshot
+import com.example.game.FrameTimingTracker
 import com.example.game.GameEngine
 import com.example.game.GameWorldFrame
 import com.example.game.InteractableNode
@@ -28,6 +34,8 @@ import com.example.game.ZoneRegistry
 import com.example.game.combat.CombatKeyGesture
 import com.example.game.combat.NeutralAbility
 import com.example.game.combat.TrainingAbilityPreset
+import com.example.game.equipment.DebugEquipmentCatalog
+import com.example.game.equipment.EquipmentSlot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -70,6 +78,7 @@ class GameViewModel(
     private val defaultHeroName: String = "Wanderer",
     private val settingsStore: UserSettingsStore? = null,
     private val soundPlayer: SoundPlayer? = null,
+    private val hapticPlayer: HapticPlayer? = null,
     private val dialogueRegistry: DialogueRegistry = DialogueCatalog,
     private val zoneRegistry: ZoneRegistry = WorldZones
 ) : ViewModel() {
@@ -89,6 +98,10 @@ class GameViewModel(
     private val _userSettings = MutableStateFlow(settingsStore?.load() ?: UserSettings())
     val userSettings: StateFlow<UserSettings> = _userSettings.asStateFlow()
 
+    private val frameTimingTracker = FrameTimingTracker()
+    private val _frameTimingSnapshot = MutableStateFlow(frameTimingTracker.snapshot())
+    val frameTimingSnapshot: StateFlow<FrameTimingSnapshot> = _frameTimingSnapshot.asStateFlow()
+
     val availableZones: List<ZoneDefinition>
         get() = zoneRegistry.allZones
 
@@ -97,11 +110,29 @@ class GameViewModel(
     private var pendingShardsBuffer: Int = 0
     private var debugTrainingRoomEnabled: Boolean = false
     private var statusDismissJob: Job? = null
+    private var simulationJob: Job? = null
+    @Volatile
+    private var isGameplayForegrounded: Boolean = true
+    @Volatile
+    private var resetSimulationTimingBaseline: Boolean = false
     private val saveMutex = Mutex()
 
     init {
         soundPlayer?.setVolume(_userSettings.value.sfxVolume)
+        hapticPlayer?.setEnabled(_userSettings.value.vibrationEnabled)
         bootstrapAndObserve()
+    }
+
+    fun setGameplayForegrounded(foregrounded: Boolean) {
+        val wasForegrounded = isGameplayForegrounded
+        isGameplayForegrounded = foregrounded
+        resetSimulationTimingBaseline = true
+        if (!foregrounded) {
+            clearMoveInput()
+        } else if (!wasForegrounded) {
+            // Timing baseline reset ensures zero elapsed background time is simulated on resume.
+            resetSimulationTimingBaseline = true
+        }
     }
 
     private fun bootstrapAndObserve() {
@@ -153,18 +184,36 @@ class GameViewModel(
     }
 
     private fun startSimulationLoop() {
-        viewModelScope.launch {
+        if (simulationJob?.isActive == true) return
+        simulationJob = viewModelScope.launch {
             var lastNs = System.nanoTime()
+            var hasActiveIntervalBaseline = false
             var shardFlushTimer = 0f
             while (isActive) {
                 val now = System.nanoTime()
-                val dt = ((now - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                val didResetBaseline = resetSimulationTimingBaseline
+                if (didResetBaseline) {
+                    lastNs = now
+                    hasActiveIntervalBaseline = false
+                    resetSimulationTimingBaseline = false
+                }
+                val rawIntervalNs = (now - lastNs).coerceAtLeast(0L)
+                val dt = (rawIntervalNs / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                 lastNs = now
 
                 val activeEngine = engine
-                if (activeEngine != null && _activeModal.value == null) {
+                if (activeEngine != null && isGameplayForegrounded && _activeModal.value == null) {
+                    val measureTiming = BuildConfig.DEBUG && frameTimingTracker.isEnabled
+                    val tickStartNs = if (measureTiming) System.nanoTime() else 0L
                     val events = activeEngine.tick(dt)
                     _worldFrame.value = activeEngine.snapshot()
+                    if (measureTiming) {
+                        frameTimingTracker.recordFrameDurationNanos(System.nanoTime() - tickStartNs)
+                        if (hasActiveIntervalBaseline && !didResetBaseline) {
+                            frameTimingTracker.recordActiveIntervalNanos(rawIntervalNs, dt)
+                        }
+                    }
+                    hasActiveIntervalBaseline = true
                     if (events.isNotEmpty()) {
                         handleEngineEvents(events)
                     }
@@ -173,6 +222,9 @@ class GameViewModel(
                         shardFlushTimer = 0f
                         flushPendingShards()
                     }
+                } else {
+                    hasActiveIntervalBaseline = false
+                    lastNs = System.nanoTime()
                 }
                 delay(16L)
             }
@@ -240,6 +292,14 @@ class GameViewModel(
 
                 is EngineEvent.InteractTriggered -> {
                     handleInteractNode(event.node)
+                }
+
+                is EngineEvent.PlayerDamaged -> {
+                    hapticPlayer?.trigger(HapticEffect.PLAYER_DAMAGE)
+                }
+
+                is EngineEvent.BossDoorLocked -> {
+                    hapticPlayer?.trigger(HapticEffect.BOSS_DOOR_LOCKED)
                 }
 
                 is EngineEvent.StoneguardBroken,
@@ -453,6 +513,36 @@ class GameViewModel(
         }
     }
 
+    fun setSyntheticEarthMaceOwned(owned: Boolean) {
+        if (!BuildConfig.DEBUG) return
+        val activeEngine = engine ?: return
+        val result = activeEngine.setSyntheticEquipmentOwned(DebugEquipmentCatalog.EARTH_MACE, owned)
+        _worldFrame.value = activeEngine.snapshot()
+        if (!result.allowed && !result.reason.isNullOrBlank()) {
+            postStatusMessage(result.reason)
+        }
+    }
+
+    fun equipEarthMace() {
+        if (!BuildConfig.DEBUG) return
+        val activeEngine = engine ?: return
+        val result = activeEngine.equipItem(DebugEquipmentCatalog.EARTH_MACE_ID)
+        _worldFrame.value = activeEngine.snapshot()
+        if (!result.allowed && !result.reason.isNullOrBlank()) {
+            postStatusMessage(result.reason)
+        }
+    }
+
+    fun unequipWeapon() {
+        if (!BuildConfig.DEBUG) return
+        val activeEngine = engine ?: return
+        val result = activeEngine.unequipSlot(EquipmentSlot.WEAPON)
+        _worldFrame.value = activeEngine.snapshot()
+        if (!result.allowed && !result.reason.isNullOrBlank()) {
+            postStatusMessage(result.reason)
+        }
+    }
+
     fun openMenu(initialTab: MenuTab = MenuTab.COMPASS) {
         flushPendingShards()
         openModal(GameModal.Menu(initialTab))
@@ -487,6 +577,37 @@ class GameViewModel(
         engine?.setKitingAutoAim(enabled)
         settingsStore?.save(updated)
     }
+
+    fun updateVibrationEnabled(enabled: Boolean) {
+        val updated = _userSettings.value.copy(vibrationEnabled = enabled)
+        _userSettings.value = updated
+        hapticPlayer?.setEnabled(enabled)
+        settingsStore?.save(updated)
+    }
+
+    fun setFrameTimingDiagnosticsEnabled(enabled: Boolean) {
+        if (!BuildConfig.DEBUG) return
+        frameTimingTracker.setEnabled(enabled)
+        if (enabled) {
+            resetSimulationTimingBaseline = true
+        }
+        _frameTimingSnapshot.value = frameTimingTracker.snapshot()
+    }
+
+    fun resetFrameTimingDiagnostics() {
+        if (!BuildConfig.DEBUG) return
+        frameTimingTracker.reset()
+        resetSimulationTimingBaseline = true
+        _frameTimingSnapshot.value = frameTimingTracker.snapshot()
+    }
+
+    fun refreshFrameTimingSnapshot() {
+        if (!BuildConfig.DEBUG) return
+        _frameTimingSnapshot.value = frameTimingTracker.snapshot()
+    }
+
+    fun debugCharacterProgressionSnapshot(): DebugCharacterProgressionSnapshot? =
+        if (BuildConfig.DEBUG) engine?.debugCharacterProgressionSnapshot() else null
 
     fun recordBillingEntitlement(
         supporterPassOwned: Boolean,
@@ -544,6 +665,8 @@ class GameViewModel(
             }
         }
     }
+
+    fun zoneById(zoneId: String): ZoneDefinition? = zoneRegistry.findById(zoneId)
 
     fun zoneTitle(zoneId: String): String = zoneRegistry.findById(zoneId)?.title ?: zoneId
 

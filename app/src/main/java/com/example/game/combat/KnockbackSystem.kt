@@ -179,4 +179,100 @@ object KnockbackMath {
         val absCosAngle = abs(ix * tx + iy * ty)
         return absCosAngle + 1e-4f >= config.recoveryCosThreshold
     }
+
+    /**
+     * Returns `true` when [kb] meets the minimum qualifying displacement distance and
+     * its direction drives into the collided surface normal.
+     */
+    fun isWallImpactQualifying(
+        kb: ActiveKnockback,
+        hitAny: Boolean,
+        wallNormal: Vec2,
+        config: KnockbackConfig = KnockbackConfig.DEFAULT
+    ): Boolean {
+        if (!hitAny) return false
+        val kbIntoWall = (kb.direction.x * wallNormal.x + kb.direction.y * wallNormal.y) < -0.15f
+        return kbIntoWall && kb.qualifiesForWallImpact(config.minWallImpactQualifyingUnits)
+    }
+
+    /**
+     * Resolves post-collision state transition for an enemy knockback impulse.
+     */
+    fun resolveEnemyKnockbackStep(
+        previousKb: ActiveKnockback,
+        nextKb: ActiveKnockback,
+        kbStep: Float,
+        hitAny: Boolean,
+        wallNormal: Vec2,
+        config: KnockbackConfig = KnockbackConfig.DEFAULT
+    ): EnemyKnockbackResolution = when {
+        kbStep <= 0f -> if (nextKb.isDisplacementComplete) {
+            EnemyKnockbackResolution.Completed
+        } else {
+            EnemyKnockbackResolution.InProgress(nextKb)
+        }
+        hitAny && !previousKb.wallContacted -> {
+            if (isWallImpactQualifying(nextKb, hitAny = true, wallNormal = wallNormal, config = config)) {
+                EnemyKnockbackResolution.WallImpact(
+                    damage = nextKb.wallImpactDamage,
+                    staggerSec = nextKb.wallImpactStaggerSec
+                )
+            } else {
+                EnemyKnockbackResolution.Completed
+            }
+        }
+        nextKb.isDisplacementComplete -> EnemyKnockbackResolution.Completed
+        else -> EnemyKnockbackResolution.InProgress(nextKb)
+    }
+
+    /**
+     * Resolves post-collision state transition for a player knockback impulse, including
+     * pre-contact tangent wall recovery and transition into the post-contact grace window.
+     */
+    fun resolvePlayerKnockbackStep(
+        nextKb: ActiveKnockback,
+        hitAny: Boolean,
+        wallNormal: Vec2,
+        trainingClockSec: Float,
+        recoveryBuffer: WallRecoveryInputBuffer,
+        config: KnockbackConfig = KnockbackConfig.DEFAULT
+    ): PlayerKnockbackResolution = when {
+        hitAny -> {
+            if (isWallImpactQualifying(nextKb, hitAny = true, wallNormal = wallNormal, config = config)) {
+                val preContactRecovered = recoveryBuffer.hasRecoveryInputSince(
+                    minTimeSec = trainingClockSec - config.wallRecoveryPreContactSec,
+                    wallNormal = wallNormal,
+                    config = config
+                )
+                if (preContactRecovered) {
+                    PlayerKnockbackResolution.Recovered(wallNormal)
+                } else {
+                    PlayerKnockbackResolution.EnterWallGrace(
+                        nextKb.copy(
+                            wallContacted = true,
+                            wallNormal = wallNormal,
+                            wallPenaltyWaitSec = config.wallRecoveryPostContactSec
+                        )
+                    )
+                }
+            } else {
+                PlayerKnockbackResolution.Completed
+            }
+        }
+        nextKb.isDisplacementComplete -> PlayerKnockbackResolution.Completed
+        else -> PlayerKnockbackResolution.InProgress(nextKb)
+    }
+}
+
+sealed interface EnemyKnockbackResolution {
+    data class InProgress(val nextKb: ActiveKnockback) : EnemyKnockbackResolution
+    data object Completed : EnemyKnockbackResolution
+    data class WallImpact(val damage: Int, val staggerSec: Float) : EnemyKnockbackResolution
+}
+
+sealed interface PlayerKnockbackResolution {
+    data class InProgress(val nextKb: ActiveKnockback) : PlayerKnockbackResolution
+    data object Completed : PlayerKnockbackResolution
+    data class Recovered(val wallNormal: Vec2) : PlayerKnockbackResolution
+    data class EnterWallGrace(val nextKb: ActiveKnockback) : PlayerKnockbackResolution
 }

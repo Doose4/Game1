@@ -305,6 +305,7 @@ class TrainingHudRevisionTest {
             trainingPlayerMaxHp = 14,
             activeTrainingEncounter = TrainingEncounter.OPENING_SEQUENCE,
             trainingProgression = summary,
+            characterXpProgress = summary.characterXpProgress,
             levelUpNoticeText = "Level 1! HP +4 · Def +3.20 · Close +3.20 · Far +3.20",
             neutralLevelUpNoticeText = "Neutral Lv 2",
             xpLevelUpEventId = 1L

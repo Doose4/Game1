@@ -1,9 +1,13 @@
 package com.example.game.combat
 
+import com.example.game.ElementType
 import com.example.game.EnemyEntity
+import com.example.game.GroundEffectEntity
+import com.example.game.GroundEffectKind
 import com.example.game.Vec2
 import com.example.game.movement.CollisionSystem
 import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Geometric delivery shape for a reusable multi-attack enemy move.
@@ -225,7 +229,7 @@ object MultiAttackEnemyCatalog {
                 windUpMinPlayerDist = 48f,
                 recoverySec = 0.36f,
                 cooldownSec = 1.80f,
-                knockbackUnits = 42f
+                knockbackUnits = 55f
             ),
             EnemyAttackSpec(
                 id = PEON_HEAVY_GAUNTLET_ID,
@@ -339,4 +343,116 @@ object MultiAttackEnemyCatalog {
 
     fun circleTelegraphCenter(enemy: EnemyEntity, attack: EnemyAttackSpec): Vec2 =
         enemy.position + enemy.facing.normalized() * attack.offset
+
+    /**
+     * Computes the desired displacement vector for an enemy during early wind-up tracking.
+     * Returns [Vec2.Zero] when tracking movement does not apply on this tick.
+     */
+    fun computeWindUpTrackingDelta(
+        enemyPos: Vec2,
+        playerPos: Vec2,
+        distToPlayer: Float,
+        moveSpeed: Float,
+        moveMult: Float,
+        trackTimerSec: Float,
+        dt: Float,
+        attack: EnemyAttackSpec
+    ): Vec2 {
+        if (attack.windUpMoveFraction <= 0f || distToPlayer <= attack.windUpMinPlayerDist || distToPlayer <= 0.001f) {
+            return Vec2.Zero
+        }
+        val trackDt = min(dt, trackTimerSec)
+        val maxStep = moveSpeed * attack.windUpMoveFraction * moveMult * trackDt
+        val clampedStep = min(maxStep, distToPlayer - attack.windUpMinPlayerDist)
+        if (clampedStep <= 0f) return Vec2.Zero
+        return (playerPos - enemyPos).normalized() * clampedStep
+    }
+
+    /**
+     * Resolves HP clamping when a committed charge hits a wall, never dropping below
+     * [MultiAttackEnemyConfig.selfWallMinHp]. Returns `(clampedHp, actualSelfDamage)`.
+     */
+    fun resolveChargeWallImpactHp(
+        currentHp: Int,
+        chargeSpec: EnemyAttackSpec,
+        config: MultiAttackEnemyConfig
+    ): Pair<Int, Int> {
+        val clampedHp = max(config.selfWallMinHp, currentHp - chargeSpec.selfWallDamage)
+        return clampedHp to max(0, currentHp - clampedHp)
+    }
+
+    /**
+     * Creates the ground telegraph entity representing [attack]'s geometry.
+     */
+    fun createTelegraphEffect(
+        effectId: Int,
+        enemy: EnemyEntity,
+        attack: EnemyAttackSpec
+    ): GroundEffectEntity = when (attack.geometry) {
+        EnemyAttackGeometry.MELEE_RECT,
+        EnemyAttackGeometry.CHARGE_LINE -> GroundEffectEntity(
+            id = effectId,
+            kind = GroundEffectKind.RECT_PREP,
+            element = ElementType.EARTH,
+            position = enemy.position,
+            facing = enemy.facing.normalized(),
+            radius = attack.reach,
+            remainingSec = attack.windUpSec,
+            totalSec = attack.windUpSec,
+            damage = 0,
+            fromPlayer = false,
+            ownerEnemyId = enemy.id,
+            length = attack.reach,
+            width = attack.width
+        )
+        EnemyAttackGeometry.GROUND_CIRCLE -> GroundEffectEntity(
+            id = effectId,
+            kind = GroundEffectKind.SPELL_TELEGRAPH,
+            element = ElementType.EARTH,
+            position = circleTelegraphCenter(enemy, attack),
+            radius = attack.radius,
+            remainingSec = attack.windUpSec,
+            totalSec = attack.windUpSec,
+            damage = 0,
+            fromPlayer = false,
+            ownerEnemyId = enemy.id
+        )
+        EnemyAttackGeometry.PROJECTILE -> GroundEffectEntity(
+            id = effectId,
+            kind = GroundEffectKind.SPELL_TELEGRAPH,
+            element = ElementType.EARTH,
+            position = enemy.position + enemy.facing.normalized() * 24f,
+            facing = enemy.facing.normalized(),
+            radius = attack.projectileRadius,
+            remainingSec = attack.windUpSec,
+            totalSec = attack.windUpSec,
+            damage = 0,
+            fromPlayer = false,
+            ownerEnemyId = enemy.id
+        )
+    }
+
+    /**
+     * Updates a telegraph [effect] to follow [enemy] during early tracking.
+     * Returns [effect] unchanged if it does not belong to [enemy] or does not track.
+     */
+    fun updateTelegraphEffect(
+        effect: GroundEffectEntity,
+        enemy: EnemyEntity,
+        attack: EnemyAttackSpec
+    ): GroundEffectEntity {
+        if (effect.ownerEnemyId != enemy.id) return effect
+        return when {
+            effect.kind == GroundEffectKind.RECT_PREP && !effect.fromPlayer ->
+                effect.copy(position = enemy.position, facing = enemy.facing.normalized())
+            effect.kind == GroundEffectKind.SPELL_TELEGRAPH && attack.geometry == EnemyAttackGeometry.GROUND_CIRCLE ->
+                effect.copy(position = circleTelegraphCenter(enemy, attack))
+            effect.kind == GroundEffectKind.SPELL_TELEGRAPH && attack.geometry == EnemyAttackGeometry.PROJECTILE ->
+                effect.copy(
+                    position = enemy.position + enemy.facing.normalized() * 24f,
+                    facing = enemy.facing.normalized()
+                )
+            else -> effect
+        }
+    }
 }

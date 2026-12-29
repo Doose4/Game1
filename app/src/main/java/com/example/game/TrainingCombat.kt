@@ -464,13 +464,15 @@ object TrainingCombat {
     fun resolveIncomingAttack(
         spec: TrainingEnemySpec,
         defenderDefenseHundredths: Long,
-        randomSource: DamageRandomSource
+        randomSource: DamageRandomSource,
+        earnedDefenseTrainingRanks: Long = 0L
     ): Pair<Double, Long> = resolveIncomingAttack(
         attackStatHundredths = spec.closeAttackHundredths,
         abilityPower = spec.closeAttackPower,
         attackingElementLevel = spec.attackingElementLevel,
         defenderDefenseHundredths = defenderDefenseHundredths,
-        randomSource = randomSource
+        randomSource = randomSource,
+        earnedDefenseTrainingRanks = earnedDefenseTrainingRanks
     )
 
     fun resolveIncomingAttack(
@@ -478,7 +480,8 @@ object TrainingCombat {
         abilityPower: Double,
         attackingElementLevel: Int,
         defenderDefenseHundredths: Long,
-        randomSource: DamageRandomSource
+        randomSource: DamageRandomSource,
+        earnedDefenseTrainingRanks: Long = 0L
     ): Pair<Double, Long> {
         val rawResult = CombatDamageCalculator.calculateFromHundredths(
             attackStatHundredths = attackStatHundredths,
@@ -487,7 +490,7 @@ object TrainingCombat {
             effectiveness = DebugTrainingRoom.NEUTRAL_EFFECTIVENESS,
             attackingElementLevel = attackingElementLevel,
             direction = CombatDamageDirection.INCOMING_DIRECT_TO_PLAYER,
-            earnedDefenseTrainingRanks = 0L
+            earnedDefenseTrainingRanks = earnedDefenseTrainingRanks
         )
         val resolution = CombatDamageResolver.resolve(
             damageResult = rawResult,

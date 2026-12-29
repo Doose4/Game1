@@ -45,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.audio.HapticFeedbackManager
 import com.example.audio.SoundFxManager
 import com.example.billing.PlayBillingManager
 import com.example.data.AndroidDialogueCatalogLoader
@@ -65,6 +66,10 @@ import com.example.ui.defaultCombatPadPreset
 import com.example.ui.isDebugTrainingRoomEnabled
 import com.example.ui.resolveActiveCombatPadPreset
 import com.example.ui.resolveSelectedElementForLoadout
+import com.example.ui.rendering.CharacterPresentationMode
+import com.example.ui.rendering.HoodAppearance
+import com.example.ui.rendering.VisualCacheStats
+import com.example.ui.rendering.rememberVisualAssetCache
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.CrimsonDanger
 import com.example.ui.theme.ObsidianSurface
@@ -91,7 +96,9 @@ fun AppContent() {
 
 @Composable
 private fun GameSessionScreen(defaultHeroName: String) {
+    val context = LocalContext.current
     val soundFxManager = remember { SoundFxManager() }
+    val hapticManager = remember(context) { HapticFeedbackManager(context.applicationContext) }
 
     DisposableEffect(soundFxManager) {
         onDispose { soundFxManager.release() }
@@ -112,7 +119,8 @@ private fun GameSessionScreen(defaultHeroName: String) {
                     repository = RoomCampaignRepository(dao),
                     defaultHeroName = defaultHeroName,
                     settingsStore = UserSettingsStore(app),
-                    soundPlayer = soundFxManager
+                    soundPlayer = soundFxManager,
+                    hapticPlayer = hapticManager
                 )
             }
         }
@@ -123,8 +131,7 @@ private fun GameSessionScreen(defaultHeroName: String) {
     val activeModal by viewModel.activeModal.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val userSettings by viewModel.userSettings.collectAsStateWithLifecycle()
-
-    val context = LocalContext.current
+    val frameTimingSnapshot by viewModel.frameTimingSnapshot.collectAsStateWithLifecycle()
     val activity = remember(context) { context.findActivity() }
     val lifecycleOwner = LocalLifecycleOwner.current
     val billingManager = remember(context) {
@@ -145,16 +152,25 @@ private fun GameSessionScreen(defaultHeroName: String) {
 
     DisposableEffect(billingManager, lifecycleOwner) {
         billingManager.start()
+        viewModel.setGameplayForegrounded(
+            lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        )
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> billingManager.refreshCatalogAndPurchases()
+                Lifecycle.Event.ON_RESUME -> {
+                    viewModel.setGameplayForegrounded(true)
+                    billingManager.refreshCatalogAndPurchases()
+                }
                 Lifecycle.Event.ON_PAUSE,
-                Lifecycle.Event.ON_STOP -> viewModel.clearMoveInput()
+                Lifecycle.Event.ON_STOP -> {
+                    viewModel.setGameplayForegrounded(false)
+                }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            viewModel.setGameplayForegrounded(false)
             lifecycleOwner.lifecycle.removeObserver(observer)
             billingManager.release()
         }
@@ -162,6 +178,8 @@ private fun GameSessionScreen(defaultHeroName: String) {
 
     var hasEnteredWorld by rememberSaveable { mutableStateOf(false) }
     var combatPadPreset by remember { mutableStateOf(defaultCombatPadPreset(BuildConfig.DEBUG)) }
+    var debugCharacterPresentationMode by remember { mutableStateOf(CharacterPresentationMode.GEOMETRIC) }
+    var debugHoodAppearance by remember { mutableStateOf(HoodAppearance.HOOD_DOWN) }
     val activeCombatPadPreset = resolveActiveCombatPadPreset(combatPadPreset, BuildConfig.DEBUG)
     val trainingRoomEnabled = isDebugTrainingRoomEnabled(activeCombatPadPreset, BuildConfig.DEBUG)
     LaunchedEffect(trainingRoomEnabled) {
@@ -245,10 +263,26 @@ private fun GameSessionScreen(defaultHeroName: String) {
                 } else {
                     val frame = worldFrame
                     if (frame != null) {
+                        val visualCache = rememberVisualAssetCache()
+                        var debugVisualCacheStats by remember(visualCache) {
+                            mutableStateOf(VisualCacheStats(maxBytes = visualCache.maxBytes))
+                        }
                         WorldCanvas(
                             frame = frame,
                             textScaleFactor = userSettings.textScale.multiplier,
-                            onTapWorld = viewModel::onWorldTapped
+                            onTapWorld = viewModel::onWorldTapped,
+                            characterPresentationMode = if (BuildConfig.DEBUG) {
+                                debugCharacterPresentationMode
+                            } else {
+                                CharacterPresentationMode.GEOMETRIC
+                            },
+                            hoodAppearance = if (BuildConfig.DEBUG) {
+                                debugHoodAppearance
+                            } else {
+                                HoodAppearance.HOOD_DOWN
+                            },
+                            visualCache = visualCache,
+                            resolveZoneById = viewModel::zoneById
                         )
                         val isDebugLiveRoom = BuildConfig.DEBUG &&
                             activeCombatPadPreset.isNeutralGesturePreview &&
@@ -261,7 +295,13 @@ private fun GameSessionScreen(defaultHeroName: String) {
                             onSelectElement = viewModel::selectElement,
                             onCastSpell = viewModel::castSpell,
                             onInteract = viewModel::interactWithNearby,
-                            onOpenMenu = { viewModel.openMenu() },
+                            onOpenMenu = {
+                                viewModel.refreshFrameTimingSnapshot()
+                                if (BuildConfig.DEBUG) {
+                                    debugVisualCacheStats = visualCache.stats()
+                                }
+                                viewModel.openMenu()
+                            },
                             combatLoadout = if (isDebugLiveRoom) {
                                 frame.effectiveLiveCombatLoadout
                             } else {
@@ -292,12 +332,29 @@ private fun GameSessionScreen(defaultHeroName: String) {
                                 onUpdateSfxVolume = viewModel::updateSfxVolume,
                                 onUpdateTextScale = viewModel::updateTextScale,
                                 onUpdateKitingAutoAim = viewModel::updateKitingAutoAim,
+                                onUpdateVibrationEnabled = viewModel::updateVibrationEnabled,
                                 onLaunchBillingPurchase = { productId ->
                                     activity?.let { billingManager.launchPurchase(it, productId) }
                                 },
                                 onRefreshBilling = billingManager::refreshCatalogAndPurchases,
                                 onResetCampaign = viewModel::resetCampaign,
                                 onDismiss = viewModel::dismissModal,
+                                debugProgressionSnapshot = viewModel.debugCharacterProgressionSnapshot(),
+                                frameTimingSnapshot = frameTimingSnapshot,
+                                visualCacheStats = if (BuildConfig.DEBUG) debugVisualCacheStats else VisualCacheStats(),
+                                onSetFrameTimingEnabled = { enabled ->
+                                    viewModel.setFrameTimingDiagnosticsEnabled(enabled)
+                                    if (BuildConfig.DEBUG) {
+                                        debugVisualCacheStats = visualCache.stats()
+                                    }
+                                },
+                                onResetFrameTiming = {
+                                    viewModel.resetFrameTimingDiagnostics()
+                                    if (BuildConfig.DEBUG) {
+                                        visualCache.resetStats()
+                                        debugVisualCacheStats = visualCache.stats()
+                                    }
+                                },
                                 zoneTitleFn = viewModel::zoneTitle,
                                 availableZones = viewModel.availableZones,
                                 selectedCombatPadPreset = activeCombatPadPreset,
@@ -345,6 +402,35 @@ private fun GameSessionScreen(defaultHeroName: String) {
                                 onSpawnEarthProgressionPracticeTarget = {
                                     if (BuildConfig.DEBUG) {
                                         viewModel.spawnEarthProgressionPracticeTarget()
+                                    }
+                                },
+                                equipmentLoadout = frame.equipmentLoadout,
+                                equipmentPermission = frame.equipmentPermission,
+                                onSetEarthMaceOwned = { owned ->
+                                    if (BuildConfig.DEBUG) {
+                                        viewModel.setSyntheticEarthMaceOwned(owned)
+                                    }
+                                },
+                                onEquipEarthMace = {
+                                    if (BuildConfig.DEBUG) {
+                                        viewModel.equipEarthMace()
+                                    }
+                                },
+                                onUnequipWeapon = {
+                                    if (BuildConfig.DEBUG) {
+                                        viewModel.unequipWeapon()
+                                    }
+                                },
+                                debugCharacterPresentationMode = debugCharacterPresentationMode,
+                                debugHoodAppearance = debugHoodAppearance,
+                                onSelectDebugCharacterPresentationMode = { mode ->
+                                    if (BuildConfig.DEBUG) {
+                                        debugCharacterPresentationMode = mode
+                                    }
+                                },
+                                onSelectDebugHoodAppearance = { hood ->
+                                    if (BuildConfig.DEBUG) {
+                                        debugHoodAppearance = hood
                                     }
                                 }
                             )

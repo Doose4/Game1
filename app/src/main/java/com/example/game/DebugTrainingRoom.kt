@@ -1,5 +1,7 @@
 package com.example.game
 
+import com.example.game.combat.NeutralAbilitySpecs
+
 /**
  * Temporary debug-only training room definition and Havenreach Square north-exit
  * override for Gate A2.3b.1.
@@ -35,10 +37,10 @@ object DebugTrainingRoom {
     const val TRAINING_TARGET_RADIUS: Float = 20f
     const val TRAINING_TARGET_RESPAWN_SEC: Float = 1.50f
 
-    // Temporary opening player combat stats baseline.
-    const val NEUTRAL_PLAYER_CHAR_LEVEL: Int = 0
-    const val NEUTRAL_PLAYER_ELEMENT_LEVEL: Int = 1
-    const val NEUTRAL_EFFECTIVENESS: Double = 1.0
+    // Temporary opening player combat stats baseline (delegated to NeutralAbilitySpecs).
+    const val NEUTRAL_PLAYER_CHAR_LEVEL: Int = NeutralAbilitySpecs.BASELINE_CHAR_LEVEL
+    const val NEUTRAL_PLAYER_ELEMENT_LEVEL: Int = NeutralAbilitySpecs.BASELINE_ELEMENT_LEVEL
+    const val NEUTRAL_EFFECTIVENESS: Double = NeutralAbilitySpecs.BASELINE_EFFECTIVENESS
     const val TRAINING_PLAYER_MAX_HP: Int = 10
     const val TRAINING_DEFEAT_RESET_SEC: Float = 2.0f
 
@@ -48,31 +50,31 @@ object DebugTrainingRoom {
     val TRAINING_CONTROLLER_POSITION: Vec2 = Vec2(270f, 540f)
     const val TRAINING_CONTROLLER_RADIUS: Float = 42f
 
-    // Strike (TAP) — Close Attack, forward rectangle.
-    const val STRIKE_POWER: Double = 0.32
-    const val STRIKE_COOLDOWN_SEC: Float = 1.20f
-    const val STRIKE_CAST_LOCK_SEC: Float = 0.12f
-    const val STRIKE_REACH_UNITS: Float = 70f
-    const val STRIKE_WIDTH_UNITS: Float = 48f
-    const val STRIKE_HALF_WIDTH_UNITS: Float = STRIKE_WIDTH_UNITS / 2f
-    const val STRIKE_VISUAL_DURATION_SEC: Float = 0.12f
+    // Strike (TAP) — delegated to shared NeutralAbilitySpecs.
+    const val STRIKE_POWER: Double = NeutralAbilitySpecs.STRIKE_POWER
+    const val STRIKE_COOLDOWN_SEC: Float = NeutralAbilitySpecs.STRIKE_COOLDOWN_SEC
+    const val STRIKE_CAST_LOCK_SEC: Float = NeutralAbilitySpecs.STRIKE_CAST_LOCK_SEC
+    const val STRIKE_REACH_UNITS: Float = NeutralAbilitySpecs.STRIKE_REACH_UNITS
+    const val STRIKE_WIDTH_UNITS: Float = NeutralAbilitySpecs.STRIKE_WIDTH_UNITS
+    const val STRIKE_HALF_WIDTH_UNITS: Float = NeutralAbilitySpecs.STRIKE_HALF_WIDTH_UNITS
+    const val STRIKE_VISUAL_DURATION_SEC: Float = NeutralAbilitySpecs.STRIKE_VISUAL_DURATION_SEC
 
-    // Slingshot (FLICK_UP) — Far Attack, single non-piercing projectile.
-    const val SLINGSHOT_POWER: Double = 0.32
-    const val SLINGSHOT_COOLDOWN_SEC: Float = 1.50f
-    const val SLINGSHOT_CAST_LOCK_SEC: Float = 0.18f
-    const val SLINGSHOT_SPEED_UNITS_PER_SEC: Float = 600f
-    const val SLINGSHOT_MAX_RANGE_UNITS: Float = 280f
-    const val SLINGSHOT_PROJECTILE_RADIUS: Float = 8f
+    // Slingshot (FLICK_UP) — delegated to shared NeutralAbilitySpecs.
+    const val SLINGSHOT_POWER: Double = NeutralAbilitySpecs.SLINGSHOT_POWER
+    const val SLINGSHOT_COOLDOWN_SEC: Float = NeutralAbilitySpecs.SLINGSHOT_COOLDOWN_SEC
+    const val SLINGSHOT_CAST_LOCK_SEC: Float = NeutralAbilitySpecs.SLINGSHOT_CAST_LOCK_SEC
+    const val SLINGSHOT_SPEED_UNITS_PER_SEC: Float = NeutralAbilitySpecs.SLINGSHOT_SPEED_UNITS_PER_SEC
+    const val SLINGSHOT_MAX_RANGE_UNITS: Float = NeutralAbilitySpecs.SLINGSHOT_MAX_RANGE_UNITS
+    const val SLINGSHOT_PROJECTILE_RADIUS: Float = NeutralAbilitySpecs.SLINGSHOT_PROJECTILE_RADIUS
 
-    // Composure (FLICK_DOWN) — +5% Close Attack, Far Attack, Defense for 4.0s.
-    const val COMPOSURE_BONUS_PERCENT: Long = 5L
-    const val COMPOSURE_DURATION_SEC: Float = 4.0f
-    const val COMPOSURE_COOLDOWN_SEC: Float = 1.50f
-    const val COMPOSURE_CAST_LOCK_SEC: Float = 0.00f
+    // Composure (FLICK_DOWN) — delegated to shared NeutralAbilitySpecs.
+    const val COMPOSURE_BONUS_PERCENT: Long = NeutralAbilitySpecs.COMPOSURE_BONUS_PERCENT
+    const val COMPOSURE_DURATION_SEC: Float = NeutralAbilitySpecs.COMPOSURE_DURATION_SEC
+    const val COMPOSURE_COOLDOWN_SEC: Float = NeutralAbilitySpecs.COMPOSURE_COOLDOWN_SEC
+    const val COMPOSURE_CAST_LOCK_SEC: Float = NeutralAbilitySpecs.COMPOSURE_CAST_LOCK_SEC
 
     fun applyComposureBonusHundredths(baseHundredths: Long): Long =
-        Math.multiplyExact(baseHundredths, 100L + COMPOSURE_BONUS_PERCENT) / 100L
+        NeutralAbilitySpecs.applyComposureBonusHundredths(baseHundredths)
 
     fun createTrainingTarget(entityId: Int): EnemyEntity = EnemyEntity(
         id = entityId,

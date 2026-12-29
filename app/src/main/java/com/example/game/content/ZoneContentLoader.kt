@@ -49,7 +49,8 @@ data class ObstacleRectJsonDto(
     val y: Float? = null,
     val width: Float? = null,
     val height: Float? = null,
-    val kind: String? = null
+    val kind: String? = null,
+    val visualKey: String? = null
 )
 
 data class ZoneExitJsonDto(
@@ -99,7 +100,8 @@ data class ZoneJsonDto(
     val enemySpawns: List<EnemySpawnJsonDto?>? = null,
     val compassOrder: Int? = null,
     val compassDescription: String? = null,
-    val compassRegion: String? = null
+    val compassRegion: String? = null,
+    val floorVisualKey: String? = null
 )
 
 data class ZoneValidationError(
@@ -389,7 +391,8 @@ object ZoneContentValidator {
                     enemySpawns = enemySpawns,
                     compassOrder = dto.compassOrder,
                     compassDescription = dto.compassDescription?.trim()?.takeIf { it.isNotEmpty() },
-                    compassRegion = dto.compassRegion?.trim()?.takeIf { it.isNotEmpty() }
+                    compassRegion = dto.compassRegion?.trim()?.takeIf { it.isNotEmpty() },
+                    floorVisualKey = dto.floorVisualKey?.trim()?.takeIf { it.isNotEmpty() }
                 )
             }
         }
@@ -507,7 +510,14 @@ object ZoneContentValidator {
             val height = requirePositiveFloat(dto.height, fileName, zoneLabel, "$prefix.height", errors)
             val kind = parseEnum<ObstacleKind>(dto.kind, fileName, zoneLabel, "$prefix.kind", errors)
             if (x != null && y != null && width != null && height != null && kind != null) {
-                list += ObstacleRect(x = x, y = y, width = width, height = height, kind = kind)
+                list += ObstacleRect(
+                    x = x,
+                    y = y,
+                    width = width,
+                    height = height,
+                    kind = kind,
+                    visualKey = dto.visualKey?.trim()?.takeIf { it.isNotEmpty() }
+                )
             } else {
                 allValid = false
             }

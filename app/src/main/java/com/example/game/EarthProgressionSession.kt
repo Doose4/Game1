@@ -31,6 +31,7 @@ data class EarthProgressionSummary(
     val stage: EarthProgressionStage,
     val characterLevel: Int,
     val characterTotalXpWhole: Long,
+    val characterXpProgress: Float = 0f,
     val earthUnlocked: Boolean,
     val earthLevel: Int,
     val earthTotalXpWhole: Long,
@@ -110,6 +111,18 @@ class EarthProgressionSession {
         loadout = CombatLoadout.initial()
         unlockedEarthAbilities = emptySet()
         rewardedSlotKeys.clear()
+        permanentStats = calculateCurrentStats()
+        levelUpSnapshot = CharacterLevelUpSnapshot.fromStats(permanentStats)
+    }
+
+    internal fun setEarthLevelForTest(level: Int) {
+        earthTrack = ProgressionTrack.restore(ExperienceCurve.thresholdUnits(level))
+    }
+
+    internal fun setDefenseTrainingPointsForTest(rawPoints: Long) {
+        training = CharacterTraining.empty()
+            .grant(TrainingStat.DEFENSE, rawPoints)
+            .updatedTraining
         permanentStats = calculateCurrentStats()
         levelUpSnapshot = CharacterLevelUpSnapshot.fromStats(permanentStats)
     }
@@ -194,6 +207,7 @@ class EarthProgressionSession {
             stage = stage,
             characterLevel = characterTrack.level,
             characterTotalXpWhole = characterTrack.totalXpUnits / xpUnitsPerWhole,
+            characterXpProgress = characterTrack.progressRatio.toFloat().coerceIn(0f, 1f),
             earthUnlocked = activeEarth != null,
             earthLevel = activeEarth?.level ?: 0,
             earthTotalXpWhole = (activeEarth?.totalXpUnits ?: 0L) / xpUnitsPerWhole,

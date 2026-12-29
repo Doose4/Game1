@@ -241,8 +241,14 @@ data class PendingLiveCast(
     val attackStatHundredths: Long,
     val abilityPower: Double,
     val attackingElementLevel: Int,
-    val knockbackTargetUnits: Float
-)
+    val knockbackTargetUnits: Float,
+    val reachUnits: Float = 0f,
+    val widthUnits: Float = 0f,
+    val impactVisualSec: Float = 0f
+) {
+    val halfWidthUnits: Float
+        get() = widthUnits * 0.5f
+}
 
 /**
  * Debug-only Training Console ability presets.

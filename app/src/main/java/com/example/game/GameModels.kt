@@ -1,5 +1,6 @@
 package com.example.game
 
+import com.example.game.combat.NeutralAbilitySpecs
 import kotlin.math.hypot
 
 data class Vec2(val x: Float = 0f, val y: Float = 0f) {
@@ -86,7 +87,8 @@ data class ObstacleRect(
     val y: Float,
     val width: Float,
     val height: Float,
-    val kind: ObstacleKind
+    val kind: ObstacleKind,
+    val visualKey: String? = null
 )
 
 data class ZoneExit(
@@ -256,8 +258,8 @@ data class ProjectileEntity(
     val neutralAttackHundredths: Long = 0L,
     val neutralAbilityPower: Double = 0.0,
     val liveAttackElement: ElementType = ElementType.NEUTRAL,
-    val liveAttackElementLevel: Int = DebugTrainingRoom.NEUTRAL_PLAYER_ELEMENT_LEVEL,
-    val liveAttackEffectiveness: Double = DebugTrainingRoom.NEUTRAL_EFFECTIVENESS,
+    val liveAttackElementLevel: Int = NeutralAbilitySpecs.BASELINE_ELEMENT_LEVEL,
+    val liveAttackEffectiveness: Double = NeutralAbilitySpecs.BASELINE_EFFECTIVENESS,
     val knockbackTargetUnits: Float = 0f,
     val isEnemyTrainingProjectile: Boolean = false,
     val enemyProjectileKnockbackUnits: Float = 0f,

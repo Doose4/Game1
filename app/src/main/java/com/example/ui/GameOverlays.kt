@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -60,20 +59,24 @@ import com.example.billing.BillingUiState
 import com.example.data.CampaignSave
 import com.example.data.HudTextScale
 import com.example.data.UserSettings
-import com.example.game.EarthProgressionStage
 import com.example.game.EarthProgressionSummary
 import com.example.game.ElementType
 import com.example.game.EnemyCatalog
 import com.example.game.SpellCatalog
+import com.example.ui.rendering.CharacterPresentationMode
+import com.example.ui.rendering.HoodAppearance
+import com.example.ui.rendering.VisualCacheStats
 import com.example.game.SpellTier
 import com.example.game.TrainingEncounter
+import com.example.game.DebugCharacterProgressionSnapshot
+import com.example.game.FrameTimingSnapshot
 import com.example.game.WorldZones
 import androidx.compose.ui.text.style.TextOverflow
 import com.example.game.ZoneDefinition
 import com.example.game.ZoneId
-import com.example.game.combat.TRAINING_CHARACTER_LEVEL_PRESETS
+import com.example.game.equipment.EquipmentChangePermission
+import com.example.game.equipment.EquipmentLoadout
 import com.example.game.combat.TrainingAbilityPreset
-import com.example.game.progression.CharacterStatsCalculator
 import com.example.ui.theme.AirYellow
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.EarthGreen
@@ -99,6 +102,7 @@ fun GameModalOverlay(
     onUpdateSfxVolume: (Float) -> Unit,
     onUpdateTextScale: (HudTextScale) -> Unit,
     onUpdateKitingAutoAim: (Boolean) -> Unit,
+    onUpdateVibrationEnabled: (Boolean) -> Unit = {},
     onLaunchBillingPurchase: (String) -> Unit = {},
     onRefreshBilling: () -> Unit = {},
     onResetCampaign: () -> Unit,
@@ -116,8 +120,24 @@ fun GameModalOverlay(
     onSelectTrainingAbilityPreset: (TrainingAbilityPreset) -> Unit = {},
     earthProgression: EarthProgressionSummary? = null,
     onAdvanceEarthProgressionToPeon: () -> Unit = {},
-    onSpawnEarthProgressionPracticeTarget: () -> Unit = {}
+    onSpawnEarthProgressionPracticeTarget: () -> Unit = {},
+    debugProgressionSnapshot: DebugCharacterProgressionSnapshot? = null,
+    frameTimingSnapshot: FrameTimingSnapshot = FrameTimingSnapshot(),
+    visualCacheStats: VisualCacheStats = VisualCacheStats(),
+    onSetFrameTimingEnabled: (Boolean) -> Unit = {},
+    onResetFrameTiming: () -> Unit = {},
+    equipmentLoadout: EquipmentLoadout = EquipmentLoadout(),
+    equipmentPermission: EquipmentChangePermission = EquipmentChangePermission.ALLOWED,
+    onSetEarthMaceOwned: (Boolean) -> Unit = {},
+    onEquipEarthMace: () -> Unit = {},
+    onUnequipWeapon: () -> Unit = {},
+    debugCharacterPresentationMode: CharacterPresentationMode = CharacterPresentationMode.GEOMETRIC,
+    debugHoodAppearance: HoodAppearance = HoodAppearance.HOOD_DOWN,
+    onSelectDebugCharacterPresentationMode: (CharacterPresentationMode) -> Unit = {},
+    onSelectDebugHoodAppearance: (HoodAppearance) -> Unit = {}
 ) {
+    if (modal == GameModal.TrainingEncounterSelector && !BuildConfig.DEBUG) return
+
     BackHandler(onBack = onDismiss)
 
     val textScaleFactor = userSettings.textScale.multiplier
@@ -148,6 +168,7 @@ fun GameModalOverlay(
                 onUpdateSfxVolume = onUpdateSfxVolume,
                 onUpdateTextScale = onUpdateTextScale,
                 onUpdateKitingAutoAim = onUpdateKitingAutoAim,
+                onUpdateVibrationEnabled = onUpdateVibrationEnabled,
                 onLaunchBillingPurchase = onLaunchBillingPurchase,
                 onRefreshBilling = onRefreshBilling,
                 onResetCampaign = onResetCampaign,
@@ -155,7 +176,12 @@ fun GameModalOverlay(
                 zoneTitleFn = zoneTitleFn,
                 availableZones = availableZones,
                 selectedCombatPadPreset = selectedCombatPadPreset,
-                onSelectCombatPadPreset = onSelectCombatPadPreset
+                onSelectCombatPadPreset = onSelectCombatPadPreset,
+                debugProgressionSnapshot = debugProgressionSnapshot,
+                frameTimingSnapshot = frameTimingSnapshot,
+                visualCacheStats = visualCacheStats,
+                onSetFrameTimingEnabled = onSetFrameTimingEnabled,
+                onResetFrameTiming = onResetFrameTiming
             )
 
             GameModal.EpilogueVictory -> EpilogueVictoryCard(
@@ -168,20 +194,33 @@ fun GameModalOverlay(
                 onResetCampaign = onResetCampaign
             )
 
-            GameModal.TrainingEncounterSelector -> TrainingEncounterSelectorCard(
-                selectedEncounter = activeTrainingEncounter,
-                selectedCharacterLevel = selectedTrainingCharacterLevel,
-                selectedAbilityPreset = selectedTrainingAbilityPreset,
-                trainingProgression = trainingProgression,
-                earthProgression = earthProgression,
-                textScaleFactor = textScaleFactor,
-                onSelectEncounter = onSelectTrainingEncounter,
-                onSelectCharacterLevel = onSelectTrainingCharacterLevel,
-                onSelectAbilityPreset = onSelectTrainingAbilityPreset,
-                onAdvanceEarthProgressionToPeon = onAdvanceEarthProgressionToPeon,
-                onSpawnEarthProgressionPracticeTarget = onSpawnEarthProgressionPracticeTarget,
-                onCancel = onDismiss
-            )
+            GameModal.TrainingEncounterSelector -> {
+                if (BuildConfig.DEBUG) {
+                    TrainingEncounterSelectorCard(
+                        selectedEncounter = activeTrainingEncounter,
+                        selectedCharacterLevel = selectedTrainingCharacterLevel,
+                        selectedAbilityPreset = selectedTrainingAbilityPreset,
+                        trainingProgression = trainingProgression,
+                        earthProgression = earthProgression,
+                        equipmentLoadout = equipmentLoadout,
+                        equipmentPermission = equipmentPermission,
+                        textScaleFactor = textScaleFactor,
+                        onSelectEncounter = onSelectTrainingEncounter,
+                        onSelectCharacterLevel = onSelectTrainingCharacterLevel,
+                        onSelectAbilityPreset = onSelectTrainingAbilityPreset,
+                        onAdvanceEarthProgressionToPeon = onAdvanceEarthProgressionToPeon,
+                        onSpawnEarthProgressionPracticeTarget = onSpawnEarthProgressionPracticeTarget,
+                        onSetEarthMaceOwned = onSetEarthMaceOwned,
+                        onEquipEarthMace = onEquipEarthMace,
+                        onUnequipWeapon = onUnequipWeapon,
+                        characterPresentationMode = debugCharacterPresentationMode,
+                        hoodAppearance = debugHoodAppearance,
+                        onSelectCharacterPresentationMode = onSelectDebugCharacterPresentationMode,
+                        onSelectHoodAppearance = onSelectDebugHoodAppearance,
+                        onCancel = onDismiss
+                    )
+                }
+            }
         }
     }
 }
@@ -260,6 +299,7 @@ private fun GameMenuCard(
     onUpdateSfxVolume: (Float) -> Unit,
     onUpdateTextScale: (HudTextScale) -> Unit,
     onUpdateKitingAutoAim: (Boolean) -> Unit,
+    onUpdateVibrationEnabled: (Boolean) -> Unit,
     onLaunchBillingPurchase: (String) -> Unit,
     onRefreshBilling: () -> Unit,
     onResetCampaign: () -> Unit,
@@ -267,7 +307,12 @@ private fun GameMenuCard(
     zoneTitleFn: (String) -> String = { WorldZones.findById(it)?.title ?: it },
     availableZones: List<ZoneDefinition> = WorldZones.allZones,
     selectedCombatPadPreset: CombatPadPreset = CombatPadPreset.LEGACY_CAMPAIGN,
-    onSelectCombatPadPreset: (CombatPadPreset) -> Unit = {}
+    onSelectCombatPadPreset: (CombatPadPreset) -> Unit = {},
+    debugProgressionSnapshot: DebugCharacterProgressionSnapshot? = null,
+    frameTimingSnapshot: FrameTimingSnapshot = FrameTimingSnapshot(),
+    visualCacheStats: VisualCacheStats = VisualCacheStats(),
+    onSetFrameTimingEnabled: (Boolean) -> Unit = {},
+    onResetFrameTiming: () -> Unit = {}
 ) {
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     var selectedElement by remember { mutableStateOf(ElementType.AIR) }
@@ -681,7 +726,74 @@ private fun GameMenuCard(
                         }
                     }
 
+                    item {
+                        Surface(
+                            shape = CutCornerShape(8.dp),
+                            color = ObsidianVoid,
+                            border = BorderStroke(1.dp, SlateBorder)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text(
+                                        text = "Vibration Feedback",
+                                        style = titleStyle,
+                                        color = ParchmentInk,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Haptic pulse when taking HP damage or when an encounter door locks. Follows device haptic settings.",
+                                        style = bodyStyle,
+                                        color = MutedSteel
+                                    )
+                                }
+                                Switch(
+                                    checked = userSettings.vibrationEnabled,
+                                    onCheckedChange = onUpdateVibrationEnabled,
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = ObsidianVoid,
+                                        checkedTrackColor = BurnishedGold,
+                                        uncheckedThumbColor = MutedSteel,
+                                        uncheckedTrackColor = ObsidianElevated,
+                                        uncheckedBorderColor = SlateBorder
+                                    ),
+                                    modifier = Modifier.testTag("vibration_switch")
+                                )
+                            }
+                        }
+                    }
+
                     if (BuildConfig.DEBUG) {
+                        if (debugProgressionSnapshot != null) {
+                            item {
+                                DebugProgressionStatsCard(
+                                    stats = debugProgressionSnapshot,
+                                    textScaleFactor = scale
+                                )
+                            }
+                        }
+
+                        item {
+                            DebugFrameTimingCard(
+                                snapshot = frameTimingSnapshot,
+                                visualCacheStats = visualCacheStats,
+                                textScaleFactor = scale,
+                                onSetEnabled = onSetFrameTimingEnabled,
+                                onReset = onResetFrameTiming
+                            )
+                        }
+
                         item {
                             CombatPadDevSelectorCard(
                                 selectedPreset = selectedCombatPadPreset,
@@ -715,73 +827,6 @@ private fun GameMenuCard(
                         ) {
                             Text("Begin Fresh Campaign", style = labelStyle)
                         }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CombatPadDevSelectorCard(
-    selectedPreset: CombatPadPreset,
-    textScaleFactor: Float,
-    onSelectPreset: (CombatPadPreset) -> Unit
-) {
-    val titleStyle = MaterialTheme.typography.titleMedium.copy(fontSize = (16f * textScaleFactor).sp)
-    val bodyStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = (13f * textScaleFactor).sp)
-    val labelStyle = MaterialTheme.typography.labelLarge.copy(fontSize = (13f * textScaleFactor).sp)
-
-    Surface(
-        shape = CutCornerShape(8.dp),
-        color = ObsidianVoid,
-        border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.55f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("combat_pad_dev_selector")
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = "DEV: Combat Controls (In-Memory)",
-                style = titleStyle,
-                color = BurnishedGold
-            )
-            Text(
-                text = "Debug builds only. Switches temporary HUD loadout availability without altering progression, unlocks, cooldowns, or saves.",
-                style = bodyStyle,
-                color = MutedSteel
-            )
-            CombatPadPreset.entries.forEach { preset ->
-                val selected = preset == selectedPreset
-                OutlinedButton(
-                    onClick = { onSelectPreset(preset) },
-                    shape = CutCornerShape(6.dp),
-                    border = BorderStroke(1.5.dp, if (selected) BurnishedGold else SlateBorder),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = if (selected) BurnishedGold.copy(alpha = 0.2f) else Color.Transparent,
-                        contentColor = if (selected) BurnishedGold else ParchmentInk
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("combat_pad_preset_${preset.name.lowercase()}")
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(preset.label, style = labelStyle)
-                        Text(
-                            text = preset.summary,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = (11f * textScaleFactor).sp
-                            ),
-                            color = if (selected) BurnishedGold else MutedSteel
-                        )
                     }
                 }
             }
@@ -1069,403 +1114,3 @@ internal fun buildOrderedCompassZones(availableZones: List<ZoneDefinition>): Lis
         .map { (_, zone) -> zone.id to resolveCompassDescription(zone) }
 }
 
-@Composable
-private fun TrainingEncounterSelectorCard(
-    selectedEncounter: TrainingEncounter,
-    selectedCharacterLevel: Int,
-    selectedAbilityPreset: TrainingAbilityPreset,
-    trainingProgression: com.example.game.TrainingProgressionSummary?,
-    earthProgression: EarthProgressionSummary?,
-    textScaleFactor: Float,
-    onSelectEncounter: (TrainingEncounter) -> Unit,
-    onSelectCharacterLevel: (Int) -> Unit,
-    onSelectAbilityPreset: (TrainingAbilityPreset) -> Unit,
-    onAdvanceEarthProgressionToPeon: () -> Unit,
-    onSpawnEarthProgressionPracticeTarget: () -> Unit,
-    onCancel: () -> Unit
-) {
-    val computedPresetStats = remember(selectedCharacterLevel) {
-        CharacterStatsCalculator.calculate(characterLevel = selectedCharacterLevel)
-    }
-    Surface(
-        shape = CutCornerShape(14.dp),
-        color = ObsidianSurface,
-        border = BorderStroke(1.5.dp, BurnishedGold.copy(alpha = 0.75f)),
-        modifier = Modifier
-            .widthIn(max = 420.dp)
-            .fillMaxWidth()
-            .testTag("training_encounter_modal")
-    ) {
-        Column(
-            modifier = Modifier
-                .verticalScroll(rememberScrollState())
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Training Encounters",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = (18f * textScaleFactor).sp
-                    ),
-                    color = BurnishedGold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                IconButton(
-                    onClick = onCancel,
-                    modifier = Modifier.testTag("training_encounter_close")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "Cancel encounter selection",
-                        tint = ParchmentInk
-                    )
-                }
-            }
-
-            // Character Level Presets (computed live via CharacterStatsCalculator; no training/charms/gear)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "Character Level (Independent Encounters)",
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontSize = (12f * textScaleFactor).sp
-                    ),
-                    color = BurnishedGold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    TRAINING_CHARACTER_LEVEL_PRESETS.forEach { level ->
-                        val isSelected = level == selectedCharacterLevel
-                        Surface(
-                            shape = CutCornerShape(6.dp),
-                            color = if (isSelected) ObsidianElevated else ObsidianVoid.copy(alpha = 0.6f),
-                            border = BorderStroke(
-                                width = if (isSelected) 1.5.dp else 1.dp,
-                                color = if (isSelected) BurnishedGold else SlateBorder
-                            ),
-                            onClick = { onSelectCharacterLevel(level) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("training_level_$level")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = "$level",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontSize = (12f * textScaleFactor).sp
-                                    ),
-                                    color = if (isSelected) BurnishedGold else ParchmentInk,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                    }
-                }
-                Text(
-                    text = "Lv $selectedCharacterLevel: HP ${computedPresetStats.maxHpWhole} · Def ${computedPresetStats.defenseFormatted} · Close ${computedPresetStats.closeAttackFormatted} · Far ${computedPresetStats.farAttackFormatted}",
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = (11f * textScaleFactor).sp
-                    ),
-                    color = ParchmentInk,
-                    maxLines = 2,
-                    modifier = Modifier.testTag("training_stats_preview")
-                )
-            }
-
-            // Ability Presets
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "Ability Loadout",
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontSize = (12f * textScaleFactor).sp
-                    ),
-                    color = BurnishedGold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    TrainingAbilityPreset.entries.forEach { preset ->
-                        val isSelected = preset == selectedAbilityPreset
-                        val accent = if (preset == TrainingAbilityPreset.NEUTRAL_ONLY) BurnishedGold else EarthGreen
-                        Surface(
-                            shape = CutCornerShape(6.dp),
-                            color = if (isSelected) ObsidianElevated else ObsidianVoid.copy(alpha = 0.6f),
-                            border = BorderStroke(
-                                width = if (isSelected) 1.5.dp else 1.dp,
-                                color = if (isSelected) accent else SlateBorder
-                            ),
-                            onClick = { onSelectAbilityPreset(preset) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("training_preset_${preset.name}")
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 4.dp)
-                            ) {
-                                Text(
-                                    text = preset.shortLabel,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = (11f * textScaleFactor).sp
-                                    ),
-                                    color = if (isSelected) accent else ParchmentInk,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        }
-                    }
-                }
-                Text(
-                    text = "Opening uses Lv 0 Neutral · Earth Prog uses Lv 2→4 sim.",
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = (10f * textScaleFactor).sp
-                    ),
-                    color = MutedSteel,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            HorizontalDivider(color = SlateBorder.copy(alpha = 0.6f))
-
-            TrainingEncounter.entries.forEach { encounter ->
-                val isSelected = encounter == selectedEncounter
-                Surface(
-                    shape = CutCornerShape(8.dp),
-                    color = if (isSelected) ObsidianElevated else ObsidianVoid.copy(alpha = 0.6f),
-                    border = BorderStroke(
-                        width = if (isSelected) 1.5.dp else 1.dp,
-                        color = if (isSelected) BurnishedGold else SlateBorder
-                    ),
-                    onClick = { onSelectEncounter(encounter) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("training_encounter_${encounter.name}")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = encounter.displayName,
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontSize = (14f * textScaleFactor).sp
-                                ),
-                                color = if (isSelected) BurnishedGold else ParchmentInk
-                            )
-                            Text(
-                                text = encounter.subtitle,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = (11f * textScaleFactor).sp
-                                ),
-                                color = MutedSteel
-                            )
-                        }
-                        if (isSelected) {
-                            Text(
-                                text = "Active",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = (10f * textScaleFactor).sp
-                                ),
-                                color = BurnishedGold
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (trainingProgression != null) {
-                Surface(
-                    shape = CutCornerShape(8.dp),
-                    color = ObsidianVoid.copy(alpha = 0.72f),
-                    border = BorderStroke(1.dp, SlateBorder),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("training_progression_summary")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        val waveStatus = if (trainingProgression.isComplete) {
-                            "Sequence Complete"
-                        } else {
-                            "Wave ${trainingProgression.waveNumber}/${trainingProgression.totalWaves}"
-                        }
-                        Text(
-                            text = "Opening Progression · $waveStatus",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontSize = (12f * textScaleFactor).sp
-                            ),
-                            color = BurnishedGold
-                        )
-                        Text(
-                            text = "Char Lv ${trainingProgression.characterLevel} · ${trainingProgression.characterTotalXpWhole} XP  |  Neutral Lv ${trainingProgression.neutralLevel} · ${trainingProgression.neutralTotalXpWhole} XP",
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = (11f * textScaleFactor).sp
-                            ),
-                            color = ParchmentInk
-                        )
-                        Text(
-                            text = "HP ${trainingProgression.currentHp}/${trainingProgression.maxHp} · Def ${trainingProgression.defenseFormatted} · Close ${trainingProgression.closeAttackFormatted} · Far ${trainingProgression.farAttackFormatted}",
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = (11f * textScaleFactor).sp
-                            ),
-                            color = ParchmentInk
-                        )
-                        Text(
-                            text = "Training HP ${trainingProgression.hpTraining} · Def ${trainingProgression.defenseTraining} · Close ${trainingProgression.closeTraining} · Far ${trainingProgression.farTraining} (Total ${trainingProgression.totalTrainingPoints})",
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = (11f * textScaleFactor).sp
-                            ),
-                            color = MutedSteel
-                        )
-                    }
-                }
-            }
-
-            if (earthProgression != null) {
-                Surface(
-                    shape = CutCornerShape(8.dp),
-                    color = ObsidianVoid.copy(alpha = 0.72f),
-                    border = BorderStroke(1.dp, EarthGreen.copy(alpha = 0.65f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("earth_progression_summary")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = "Earth Progression · ${earthProgression.stage.label}",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontSize = (12f * textScaleFactor).sp
-                            ),
-                            color = EarthGreen,
-                            maxLines = 2
-                        )
-                        val earthLabel = if (earthProgression.earthUnlocked) {
-                            "Earth Lv ${earthProgression.earthLevel} · ${earthProgression.earthTotalXpWhole} XP"
-                        } else {
-                            "Earth Locked"
-                        }
-                        Text(
-                            text = "Char Lv ${earthProgression.characterLevel} · ${earthProgression.characterTotalXpWhole} XP  |  $earthLabel",
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = (11f * textScaleFactor).sp
-                            ),
-                            color = ParchmentInk
-                        )
-                        Text(
-                            text = "HP ${earthProgression.currentHp}/${earthProgression.maxHp} · Def ${earthProgression.defenseFormatted} · Close ${earthProgression.closeAttackFormatted} · Far ${earthProgression.farAttackFormatted}",
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = (11f * textScaleFactor).sp
-                            ),
-                            color = ParchmentInk
-                        )
-                        val abilityNames = if (earthProgression.unlockedEarthAbilities.isEmpty()) {
-                            "Neutral Only"
-                        } else {
-                            earthProgression.unlockedEarthAbilities.joinToString(", ") { it.displayName }
-                        }
-                        val crystalLabel = if (earthProgression.crystalBonusesApplied) "Crystal +1/+2/+1/+1" else "No Crystal"
-                        Text(
-                            text = "Abilities: $abilityNames · Def Train ${earthProgression.defenseTrainingPoints} · $crystalLabel",
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = (11f * textScaleFactor).sp
-                            ),
-                            color = MutedSteel
-                        )
-                        if (earthProgression.stage == EarthProgressionStage.AWAITING_PEON_TRANSITION) {
-                            Button(
-                                onClick = onAdvanceEarthProgressionToPeon,
-                                shape = CutCornerShape(6.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = EarthGreen,
-                                    contentColor = ObsidianVoid
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("earth_progression_advance_peon")
-                            ) {
-                                Text(
-                                    text = "Advance to Lv 4 Well & Fight Peon",
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontSize = (12f * textScaleFactor).sp
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        } else if (earthProgression.stage == EarthProgressionStage.COMPLETE) {
-                            Button(
-                                onClick = onSpawnEarthProgressionPracticeTarget,
-                                shape = CutCornerShape(6.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = EarthGreen,
-                                    contentColor = ObsidianVoid
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("earth_progression_practice_target")
-                            ) {
-                                Text(
-                                    text = "Practice Target (Keep Earth Unlocks)",
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontSize = (12f * textScaleFactor).sp
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            OutlinedButton(
-                onClick = onCancel,
-                border = BorderStroke(1.dp, SlateBorder),
-                shape = CutCornerShape(8.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("training_encounter_cancel")
-            ) {
-                Text(
-                    text = "Cancel",
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontSize = (13f * textScaleFactor).sp
-                    ),
-                    color = ParchmentInk
-                )
-            }
-        }
-    }
-}

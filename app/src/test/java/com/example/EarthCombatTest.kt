@@ -450,7 +450,8 @@ class EarthCombatTest {
         assertEquals(0.98f, broken.single().preHitKnockbackMultiplier, 0.001f)
         assertEquals(0, engine.snapshot().stoneguardTempHp)
 
-        // Leaving room clears Stoneguard & presets completely.
+        // Leaving room clears Stoneguard & presets completely (wait for break knockback to finish before recasting).
+        tickFor(engine, 0.25f, dt = 0.05f)
         engine.clearElementCooldownForTest(ElementType.EARTH)
         assertTrue(engine.castLiveAbility(ElementType.EARTH, CombatKeyGesture.FLICK_DOWN))
         engine.setMoveInput(Vec2(0f, 1f))

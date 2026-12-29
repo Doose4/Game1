@@ -7,6 +7,7 @@ import com.example.game.progression.CharacterStatsCalculator
 import com.example.game.progression.CharacterTraining
 import com.example.game.progression.CharacterTrainingPolicy
 import com.example.game.progression.EnemyDamageLedger
+import com.example.game.progression.ExperienceCurve
 import com.example.game.progression.ExperienceRewardCalculator
 import com.example.game.progression.LearningRelationship
 import com.example.game.progression.PermanentCharacterStats
@@ -141,6 +142,18 @@ class TrainingProgressionSession(
         xpLevelUpEventId = 0L
         rewardedSlotKeys.clear()
         clearActiveEnemyTracking()
+    }
+
+    internal fun setNeutralLevelForTest(level: Int) {
+        neutralTrack = ProgressionTrack.restore(ExperienceCurve.thresholdUnits(level))
+    }
+
+    internal fun setDefenseTrainingPointsForTest(rawPoints: Long) {
+        training = CharacterTraining.empty(trainingPolicy)
+            .grant(TrainingStat.DEFENSE, rawPoints)
+            .updatedTraining
+        permanentStats = calculateCurrentStats()
+        levelUpSnapshot = CharacterLevelUpSnapshot.fromStats(permanentStats)
     }
 
     fun clearActiveEnemyTracking() {

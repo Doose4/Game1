@@ -200,15 +200,18 @@ fun GameHud(
             confirmedNeutralLive = null
         }
     }
-    val labelSmallScaled = MaterialTheme.typography.labelSmall.copy(
-        fontSize = (11f * textScaleFactor).sp
-    )
-    val labelLargeScaled = MaterialTheme.typography.labelLarge.copy(
-        fontSize = (14f * textScaleFactor).sp
-    )
-    val bodyScaled = MaterialTheme.typography.bodyMedium.copy(
-        fontSize = (14f * textScaleFactor).sp
-    )
+    val baseLabelSmall = MaterialTheme.typography.labelSmall
+    val baseLabelLarge = MaterialTheme.typography.labelLarge
+    val baseBodyMedium = MaterialTheme.typography.bodyMedium
+    val labelSmallScaled = remember(textScaleFactor, baseLabelSmall) {
+        baseLabelSmall.copy(fontSize = (11f * textScaleFactor).sp)
+    }
+    val labelLargeScaled = remember(textScaleFactor, baseLabelLarge) {
+        baseLabelLarge.copy(fontSize = (14f * textScaleFactor).sp)
+    }
+    val bodyScaled = remember(textScaleFactor, baseBodyMedium) {
+        baseBodyMedium.copy(fontSize = (14f * textScaleFactor).sp)
+    }
 
     val density = LocalDensity.current
     var measuredHintCenterFromBottomPx by remember { mutableStateOf<Float?>(null) }
@@ -253,7 +256,7 @@ fun GameHud(
                     VerticalStatusBar(
                         currentHp = frame.trainingPlayerHp,
                         maxHp = frame.trainingPlayerMaxHp,
-                        xpFraction = frame.trainingProgression?.characterXpProgress ?: 0f,
+                        xpFraction = frame.characterXpProgress,
                         xpLevelUpEventId = frame.xpLevelUpEventId,
                         tempHp = frame.stoneguardTempHp,
                         showNumericHp = false,

@@ -1,33 +1,30 @@
 package com.example.ui
 
 import android.content.Context
-import android.graphics.BitmapFactory
-import android.graphics.BitmapShader
-import android.graphics.Matrix
-import android.graphics.Shader
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -36,8 +33,8 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
-import com.example.R
 import com.example.game.ElementType
 import com.example.game.EnemyAiPhase
 import com.example.game.EnemyEntity
@@ -50,8 +47,43 @@ import com.example.game.ObstacleKind
 import com.example.game.ObstacleRect
 import com.example.game.ProjectileEntity
 import com.example.game.ProjectileVisual
+import com.example.game.RoomRect
 import com.example.game.Vec2
+import com.example.game.ZoneDefinition
 import com.example.game.ZoneId
+import com.example.ui.rendering.CachedVisualAsset
+import com.example.ui.rendering.CharacterAnimState
+import com.example.ui.rendering.CharacterAssetRegistry
+import com.example.ui.rendering.CharacterLayerSet
+import com.example.ui.rendering.CharacterPresentationMode
+import com.example.ui.rendering.CharacterSpriteSheetSpec
+import com.example.ui.rendering.DEFAULT_OBLIQUE_Y_SCALE
+import com.example.ui.rendering.DefaultAndroidVisualAssetDecoder
+import com.example.ui.rendering.FacingCardinal
+import com.example.ui.rendering.HoodAppearance
+import com.example.ui.rendering.ResolvedCharacterFrame
+import com.example.ui.rendering.SpritePlacement
+import com.example.ui.rendering.VisualAssetCache
+import com.example.ui.rendering.VisualAssetRegistry
+import com.example.ui.rendering.VisualAssetSpec
+import com.example.ui.rendering.computeCameraZoom
+import com.example.ui.rendering.computeSpritePlacement
+import com.example.ui.rendering.computeViewportBounds
+import com.example.ui.rendering.isEnemyVisible
+import com.example.ui.rendering.isExitFloorVisible
+import com.example.ui.rendering.isGroundEffectVisible
+import com.example.ui.rendering.isInteractableFloorVisible
+import com.example.ui.rendering.isInteractableObliqueVisible
+import com.example.ui.rendering.isLabelVisible
+import com.example.ui.rendering.isObstacleVisible
+import com.example.ui.rendering.isParticleVisible
+import com.example.ui.rendering.isProjectileVisible
+import com.example.ui.rendering.isRectVisibleInWorld
+import com.example.ui.rendering.isWalkableRectVisible
+import com.example.ui.rendering.obstacleExtrudeHeight
+import com.example.ui.rendering.rememberVisualAssetCache
+import com.example.ui.rendering.resolveCardinalDirection
+import com.example.ui.rendering.visibleGridRange
 import com.example.ui.theme.AirYellow
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.CrimsonDanger
@@ -65,170 +97,114 @@ import com.example.ui.theme.WaterBlue
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
-import kotlin.math.floor
 import kotlin.math.min
 import kotlin.math.sin
 
-private const val OBLIQUE_Y_SCALE = 0.78f
+private const val OBLIQUE_Y_SCALE = DEFAULT_OBLIQUE_Y_SCALE
 
 // Development-only override for Gate A4.1 temporary Earth floor texture experiment (SOUTH_2 only).
 internal const val ENABLE_TEMP_EARTH_FLOOR_TEXTURE_EXPERIMENT = true
-internal const val TEMP_EARTH_FLOOR_TILE_WORLD_SIZE = 140f
-internal const val TEMP_EARTH_FLOOR_ZONE_ID = "SOUTH_2"
+internal const val TEMP_EARTH_FLOOR_TILE_WORLD_SIZE = VisualAssetRegistry.TEMP_EARTH_FLOOR_TILE_WORLD_SIZE
+internal const val TEMP_EARTH_FLOOR_ZONE_ID = VisualAssetRegistry.LEGACY_EXPERIMENT_ZONE_ID
+
+internal typealias WorldFloorTextureTransform = com.example.ui.rendering.WorldFloorTextureTransform
 
 internal fun shouldUseTempEarthFloorTexture(
     zoneId: String,
     isDebugBuild: Boolean = BuildConfig.DEBUG,
     experimentEnabled: Boolean = ENABLE_TEMP_EARTH_FLOOR_TEXTURE_EXPERIMENT
-): Boolean = isDebugBuild && experimentEnabled && zoneId == TEMP_EARTH_FLOOR_ZONE_ID
+): Boolean = VisualAssetRegistry.resolveZoneFloorSpec(
+    zoneId = zoneId,
+    floorVisualKey = null,
+    isDebugBuild = isDebugBuild,
+    experimentsEnabled = experimentEnabled
+) != null
 
-internal data class WorldFloorTextureTransform(
-    val bitmapWidthPx: Int,
-    val bitmapHeightPx: Int,
-    val tileWorldWidth: Float = TEMP_EARTH_FLOOR_TILE_WORLD_SIZE,
-    val tileWorldHeight: Float = TEMP_EARTH_FLOOR_TILE_WORLD_SIZE,
-    val originWorldX: Float = 0f,
-    val originWorldY: Float = 0f
-) {
-    init {
-        require(bitmapWidthPx > 0 && bitmapHeightPx > 0) { "Bitmap dimensions must be positive." }
-        require(tileWorldWidth > 0f && tileWorldHeight > 0f) { "Tile world dimensions must be positive." }
-    }
-
-    val matrixScaleX: Float get() = tileWorldWidth / bitmapWidthPx.toFloat()
-    val matrixScaleY: Float get() = tileWorldHeight / bitmapHeightPx.toFloat()
-
-    /**
-     * Maps a world-space coordinate into repeating normalized texture space [0, 1).
-     * Anchored to (originWorldX, originWorldY) so camera movement and rectangle
-     * boundaries never reset or swim the pattern.
-     */
-    fun sampleNormalizedUv(worldX: Float, worldY: Float): Pair<Float, Float> {
-        val rawU = (worldX - originWorldX) / tileWorldWidth
-        val rawV = (worldY - originWorldY) / tileWorldHeight
-        return (rawU - floor(rawU)) to (rawV - floor(rawV))
-    }
-
-    fun toShaderMatrix(): Matrix = Matrix().apply {
-        setScale(matrixScaleX, matrixScaleY)
-        postTranslate(originWorldX, originWorldY)
-    }
-}
-
-internal fun createTempEarthFloorBrush(context: Context): ShaderBrush? {
-    val options = BitmapFactory.Options().apply {
-        inScaled = false
-    }
-    val bitmap = BitmapFactory.decodeResource(
-        context.resources,
-        R.drawable.tmp_earth_floor_flagstone_01,
-        options
-    ) ?: return null
-    if (bitmap.width <= 0 || bitmap.height <= 0) return null
-
-    val transform = WorldFloorTextureTransform(
-        bitmapWidthPx = bitmap.width,
-        bitmapHeightPx = bitmap.height,
-        tileWorldWidth = TEMP_EARTH_FLOOR_TILE_WORLD_SIZE,
-        tileWorldHeight = TEMP_EARTH_FLOOR_TILE_WORLD_SIZE
-    )
-    val shader = BitmapShader(
-        bitmap,
-        Shader.TileMode.REPEAT,
-        Shader.TileMode.REPEAT
-    ).apply {
-        setLocalMatrix(transform.toShaderMatrix())
-    }
-    return ShaderBrush(shader)
-}
+internal fun createTempEarthFloorBrush(context: Context): ShaderBrush? =
+    DefaultAndroidVisualAssetDecoder.decode(
+        appContext = context.applicationContext,
+        spec = VisualAssetRegistry.TEMP_EARTH_FLOOR_SPEC
+    )?.floorShaderBrush
 
 // Development-only override for Gate A4.2 temporary Earth boulder obstacle experiment (SOUTH_2 left pillar only).
 internal const val ENABLE_TEMP_EARTH_BOULDER_EXPERIMENT = true
-internal const val TEMP_EARTH_BOULDER_ZONE_ID = "SOUTH_2"
-internal const val TEMP_EARTH_BOULDER_TARGET_X = 250f
-internal const val TEMP_EARTH_BOULDER_TARGET_Y = 630f
-internal const val TEMP_EARTH_BOULDER_VISIBLE_WIDTH_PX = 238f
-internal const val TEMP_EARTH_BOULDER_ANCHOR_X_PX = 128f
-internal const val TEMP_EARTH_BOULDER_ANCHOR_Y_PX = 206f
+internal const val TEMP_EARTH_BOULDER_ZONE_ID = VisualAssetRegistry.LEGACY_EXPERIMENT_ZONE_ID
+internal const val TEMP_EARTH_BOULDER_TARGET_X = VisualAssetRegistry.LEGACY_BOULDER_TARGET_X
+internal const val TEMP_EARTH_BOULDER_TARGET_Y = VisualAssetRegistry.LEGACY_BOULDER_TARGET_Y
+internal const val TEMP_EARTH_BOULDER_VISIBLE_WIDTH_PX = VisualAssetRegistry.TEMP_EARTH_BOULDER_VISIBLE_WIDTH_PX
+internal const val TEMP_EARTH_BOULDER_ANCHOR_X_PX = VisualAssetRegistry.TEMP_EARTH_BOULDER_ANCHOR_X_PX
+internal const val TEMP_EARTH_BOULDER_ANCHOR_Y_PX = VisualAssetRegistry.TEMP_EARTH_BOULDER_ANCHOR_Y_PX
 
-internal data class BoulderSpritePlacement(
-    val anchorX: Float,
-    val anchorY: Float,
-    val spriteScale: Float,
-    val drawLeft: Float,
-    val drawTop: Float,
-    val drawWidth: Float,
-    val drawHeight: Float
-)
+internal typealias BoulderSpritePlacement = SpritePlacement
 
 internal fun shouldUseTempEarthBoulderInZone(
     zoneId: String,
     isDebugBuild: Boolean = BuildConfig.DEBUG,
     experimentEnabled: Boolean = ENABLE_TEMP_EARTH_BOULDER_EXPERIMENT
-): Boolean = isDebugBuild && experimentEnabled && zoneId == TEMP_EARTH_BOULDER_ZONE_ID
+): Boolean =
+    zoneId == TEMP_EARTH_BOULDER_ZONE_ID &&
+        VisualAssetRegistry.resolve(
+            key = VisualAssetRegistry.KEY_TEMP_EARTH_BOULDER,
+            isDebugBuild = isDebugBuild,
+            experimentsEnabled = experimentEnabled
+        ) != null
 
 internal fun shouldUseTempEarthBoulderForObstacle(
     zoneId: String,
     obs: ObstacleRect,
     isDebugBuild: Boolean = BuildConfig.DEBUG,
     experimentEnabled: Boolean = ENABLE_TEMP_EARTH_BOULDER_EXPERIMENT
-): Boolean =
-    shouldUseTempEarthBoulderInZone(zoneId, isDebugBuild, experimentEnabled) &&
-        obs.kind == ObstacleKind.STONE_PILLAR &&
-        obs.x == TEMP_EARTH_BOULDER_TARGET_X &&
-        obs.y == TEMP_EARTH_BOULDER_TARGET_Y
+): Boolean = VisualAssetRegistry.resolveObstacleSpec(
+    zoneId = zoneId,
+    obs = obs,
+    isDebugBuild = isDebugBuild,
+    experimentsEnabled = experimentEnabled
+) != null
 
 internal fun computeTempEarthBoulderPlacement(
     obs: ObstacleRect,
     bitmapWidthPx: Int,
     bitmapHeightPx: Int,
     obliqueYScale: Float = OBLIQUE_Y_SCALE
-): BoulderSpritePlacement {
-    require(bitmapWidthPx > 0 && bitmapHeightPx > 0) { "Bitmap dimensions must be positive." }
-    val anchorX = obs.x + obs.width / 2f
-    val anchorY = (obs.y + obs.height) * obliqueYScale
-    val spriteScale = obs.width / TEMP_EARTH_BOULDER_VISIBLE_WIDTH_PX
-    val drawLeft = anchorX - TEMP_EARTH_BOULDER_ANCHOR_X_PX * spriteScale
-    val drawTop = anchorY - TEMP_EARTH_BOULDER_ANCHOR_Y_PX * spriteScale
-    val drawWidth = bitmapWidthPx * spriteScale
-    val drawHeight = bitmapHeightPx * spriteScale
-    return BoulderSpritePlacement(
-        anchorX = anchorX,
-        anchorY = anchorY,
-        spriteScale = spriteScale,
-        drawLeft = drawLeft,
-        drawTop = drawTop,
-        drawWidth = drawWidth,
-        drawHeight = drawHeight
-    )
-}
+): BoulderSpritePlacement = computeSpritePlacement(
+    spec = VisualAssetRegistry.TEMP_EARTH_BOULDER_SPEC,
+    obs = obs,
+    bitmapWidthPx = bitmapWidthPx,
+    bitmapHeightPx = bitmapHeightPx,
+    obliqueYScale = obliqueYScale
+)
 
-internal fun loadTempEarthBoulderBitmap(context: Context): ImageBitmap? {
-    val options = BitmapFactory.Options().apply {
-        inScaled = false
-    }
-    val bitmap = BitmapFactory.decodeResource(
-        context.resources,
-        R.drawable.tmp_earth_prop_boulder_01,
-        options
-    ) ?: return null
-    if (bitmap.width <= 0 || bitmap.height <= 0) return null
-    return bitmap.asImageBitmap()
-}
-
-private fun computeCameraZoom(minDimension: Float): Float =
-    (minDimension / 485f).coerceIn(1.60f, 2.25f)
+internal fun loadTempEarthBoulderBitmap(context: Context): ImageBitmap? =
+    DefaultAndroidVisualAssetDecoder.decode(
+        appContext = context.applicationContext,
+        spec = VisualAssetRegistry.TEMP_EARTH_BOULDER_SPEC
+    )?.imageBitmap
 
 private data class DepthSprite(
     val sortY: Float,
     val draw: DrawScope.() -> Unit
 )
 
+internal fun resolveZoneFloorFillColorArgb(
+    zoneBaseColorArgb: Long,
+    floorSpec: VisualAssetSpec?,
+    hasFloorBrush: Boolean,
+    hasFloorFailed: Boolean
+): Long = if (floorSpec != null && !hasFloorBrush && !hasFloorFailed && floorSpec.loadingFallbackColorArgb != null) {
+    floorSpec.loadingFallbackColorArgb
+} else {
+    zoneBaseColorArgb
+}
+
 @Composable
 fun WorldCanvas(
     frame: GameWorldFrame,
     textScaleFactor: Float = 1.0f,
     onTapWorld: (Vec2) -> Unit = {},
+    characterPresentationMode: CharacterPresentationMode = CharacterPresentationMode.GEOMETRIC,
+    hoodAppearance: HoodAppearance = HoodAppearance.HOOD_DOWN,
+    visualCache: VisualAssetCache? = null,
+    resolveZoneById: ((String) -> ZoneDefinition?)? = null,
     modifier: Modifier = Modifier
 ) {
     val textMeasurer = rememberTextMeasurer()
@@ -249,15 +225,119 @@ fun WorldCanvas(
 
     val latestPlayerPos by rememberUpdatedState(frame.playerPos)
     val latestOnTapWorld by rememberUpdatedState(onTapWorld)
-    val context = LocalContext.current
-    val useTempEarthFloor = shouldUseTempEarthFloorTexture(frame.zone.id)
-    val tempEarthFloorBrush = remember(context, useTempEarthFloor) {
-        if (useTempEarthFloor) createTempEarthFloorBrush(context) else null
+    val ownedVisualCache = if (visualCache == null) rememberVisualAssetCache() else null
+    val activeVisualCache = visualCache ?: ownedVisualCache!!
+    val floorSpec = remember(frame.zone.id, frame.zone.floorVisualKey) {
+        VisualAssetRegistry.resolveZoneFloorSpec(
+            zoneId = frame.zone.id,
+            floorVisualKey = frame.zone.floorVisualKey,
+            isDebugBuild = BuildConfig.DEBUG,
+            experimentsEnabled = ENABLE_TEMP_EARTH_FLOOR_TEXTURE_EXPERIMENT
+        )
     }
-    val useTempEarthBoulder = shouldUseTempEarthBoulderInZone(frame.zone.id)
-    val tempEarthBoulderBitmap = remember(context, useTempEarthBoulder) {
-        if (useTempEarthBoulder) loadTempEarthBoulderBitmap(context) else null
+    val resolvedObstacleSpecs = remember(frame.zone.id, frame.zone.obstacles) {
+        frame.zone.obstacles.map { obs ->
+            VisualAssetRegistry.resolveObstacleSpec(
+                zoneId = frame.zone.id,
+                obs = obs,
+                isDebugBuild = BuildConfig.DEBUG,
+                experimentsEnabled = ENABLE_TEMP_EARTH_BOULDER_EXPERIMENT
+            )
+        }
     }
+    val characterLayerSet = remember(frame.zone.id, characterPresentationMode) {
+        CharacterAssetRegistry.resolveDebugCharacterLayers(
+            zoneId = frame.zone.id,
+            presentationMode = characterPresentationMode,
+            isDebugBuild = BuildConfig.DEBUG
+        )
+    }
+    val requiredSpecs = remember(floorSpec, resolvedObstacleSpecs, characterLayerSet) {
+        buildList {
+            val seen = HashSet<String>()
+            if (floorSpec != null && seen.add(floorSpec.key)) {
+                add(floorSpec)
+            }
+            for (spec in resolvedObstacleSpecs) {
+                if (spec != null && seen.add(spec.key)) {
+                    add(spec)
+                }
+            }
+            characterLayerSet?.allSpecs()?.forEach { charSpec ->
+                if (seen.add(charSpec.key)) {
+                    add(charSpec.toVisualAssetSpec())
+                }
+            }
+        }
+    }
+    val adjacentSpecs = remember(frame.zone, resolveZoneById) {
+        val resolver = resolveZoneById ?: return@remember emptyList()
+        VisualAssetRegistry.resolveAdjacentZoneSpecs(
+            zone = frame.zone,
+            resolveZoneById = resolver,
+            isDebugBuild = BuildConfig.DEBUG,
+            floorExperimentsEnabled = ENABLE_TEMP_EARTH_FLOOR_TEXTURE_EXPERIMENT,
+            boulderExperimentsEnabled = ENABLE_TEMP_EARTH_BOULDER_EXPERIMENT
+        )
+    }
+    val cacheEvictionEpoch by activeVisualCache.evictionEpoch.collectAsStateWithLifecycle()
+    var assetLoadGeneration by remember(activeVisualCache) { mutableIntStateOf(0) }
+    var activeAssetsSettled by remember(activeVisualCache, requiredSpecs, cacheEvictionEpoch) {
+        mutableStateOf(false)
+    }
+    LaunchedEffect(activeVisualCache, requiredSpecs, cacheEvictionEpoch) {
+        activeAssetsSettled = false
+        var loadedPending = false
+        for (spec in requiredSpecs) {
+            if (activeVisualCache.getIfCached(spec.key) == null && !activeVisualCache.hasFailed(spec.key)) {
+                val loaded = activeVisualCache.loadAsync(spec)
+                if (loaded != null) {
+                    if (floorSpec != null && spec.key == floorSpec.key) {
+                        // Reveal the active floor as soon as it decodes rather than waiting for secondary props.
+                        assetLoadGeneration++
+                    } else {
+                        loadedPending = true
+                    }
+                } else if (floorSpec != null && spec.key == floorSpec.key) {
+                    // Trigger immediate revert to exact geometric fallback when floor decode fails.
+                    assetLoadGeneration++
+                }
+            }
+        }
+        if (loadedPending) {
+            assetLoadGeneration++
+        }
+        activeAssetsSettled = true
+    }
+    LaunchedEffect(activeVisualCache, adjacentSpecs, activeAssetsSettled, cacheEvictionEpoch) {
+        if (!activeAssetsSettled || adjacentSpecs.isEmpty()) return@LaunchedEffect
+        for (spec in adjacentSpecs) {
+            if (activeVisualCache.getIfCached(spec.key) == null && !activeVisualCache.hasFailed(spec.key)) {
+                activeVisualCache.loadAsync(spec)
+            }
+        }
+    }
+    val cachedObstaclePlacements = remember(frame.zone.id, resolvedObstacleSpecs, assetLoadGeneration, cacheEvictionEpoch) {
+        Array<SpritePlacement?>(resolvedObstacleSpecs.size) { null }
+    }
+    val finalSanctumRadialBrush = remember(frame.zone.id) {
+        if (frame.zone.id == ZoneId.FINAL_SANCTUM.name) {
+            Brush.radialGradient(
+                colors = listOf(Color(0xFF332054).copy(alpha = 0.48f), Color.Transparent),
+                center = Offset(460f, 540f),
+                radius = 360f
+            )
+        } else {
+            null
+        }
+    }
+    val lastPlayerCardinal = remember { arrayOf(FacingCardinal.SOUTH) }
+    val visibleWalkableRects = remember { ArrayList<RoomRect>(8) }
+    val depthSprites = remember { ArrayList<DepthSprite>(64) }
+    val scratchDiamondPath = remember { Path() }
+    val scratchEntityPath = remember { Path() }
+    val scratchArchOuterPath = remember { Path() }
+    val scratchArchInnerPath = remember { Path() }
 
     Canvas(
         modifier = modifier
@@ -284,7 +364,23 @@ fun WorldCanvas(
         // Deep void exterior
         drawRect(color = ObsidianVoid)
 
+        // Read generation & eviction epoch counters so Canvas redraws on async load or cache eviction.
+        @Suppress("UNUSED_EXPRESSION")
+        assetLoadGeneration
+        @Suppress("UNUSED_EXPRESSION")
+        cacheEvictionEpoch
+
         val cameraZoom = computeCameraZoom(size.minDimension)
+        val viewport = computeViewportBounds(
+            canvasWidth = size.width,
+            canvasHeight = size.height,
+            playerPos = frame.playerPos,
+            cameraZoom = cameraZoom,
+            obliqueYScale = OBLIQUE_Y_SCALE,
+            screenShake = frame.screenShake
+        )
+        val floorBrush = floorSpec?.let { activeVisualCache.getIfCached(it.key)?.floorShaderBrush }
+        val floorFailed = floorSpec != null && activeVisualCache.hasFailed(floorSpec.key)
 
         // LAYER 1: 60-degree tilted ground plane (foreshortened floor, cliff drops, floor seals & telegraphs)
         withTransform({
@@ -295,123 +391,161 @@ fun WorldCanvas(
                 top = -frame.playerPos.y - shakeOffset.y
             )
         }) {
-            val rects = frame.zone.walkableRects
+            visibleWalkableRects.clear()
+            for (r in frame.zone.walkableRects) {
+                if (isWalkableRectVisible(r, viewport)) {
+                    visibleWalkableRects.add(r)
+                }
+            }
+            val accentColor = frame.zone.groundAccentColorArgb.toComposeColor()
+            val accentDropColor = accentColor.copy(alpha = 0.72f)
+            val accentTileColor = accentColor.copy(alpha = 0.42f)
+            val particleRimColor = frame.zone.particleColorArgb.toComposeColor().copy(alpha = 0.58f)
+            val baseFloorColor = resolveZoneFloorFillColorArgb(
+                zoneBaseColorArgb = frame.zone.groundBaseColorArgb,
+                floorSpec = floorSpec,
+                hasFloorBrush = floorBrush != null,
+                hasFloorFailed = floorFailed
+            ).toComposeColor()
 
             // 1a. Extruded cliff drop face beneath walkable platforms for 60° depth
-            rects.forEach { r ->
+            for (r in visibleWalkableRects) {
                 drawRect(
                     color = Color(0xFF070910),
                     topLeft = Offset(r.x - 4f, r.y + 12f),
                     size = Size(r.width + 8f, r.height + 16f)
                 )
             }
-            rects.forEach { r ->
+            for (r in visibleWalkableRects) {
                 drawRect(
-                    color = frame.zone.groundAccentColorArgb.toComposeColor().copy(alpha = 0.72f),
+                    color = accentDropColor,
                     topLeft = Offset(r.x - 4f, r.y + 6f),
                     size = Size(r.width + 8f, r.height + 12f)
                 )
             }
-            rects.forEach { r ->
+            for (r in visibleWalkableRects) {
                 drawRect(
-                    color = frame.zone.particleColorArgb.toComposeColor().copy(alpha = 0.58f),
+                    color = particleRimColor,
                     topLeft = Offset(r.x - 4f, r.y - 4f),
                     size = Size(r.width + 8f, r.height + 8f)
                 )
             }
 
             // 1b. Interior shaped floor (solid fallback always rendered first)
-            rects.forEach { r ->
+            for (r in visibleWalkableRects) {
                 drawRect(
-                    color = frame.zone.groundBaseColorArgb.toComposeColor(),
+                    color = baseFloorColor,
                     topLeft = Offset(r.x, r.y),
                     size = Size(r.width, r.height)
                 )
             }
 
-            if (tempEarthFloorBrush != null) {
-                // 1c (dev experiment). Repeating world-space overhead flagstone texture.
+            if (floorBrush != null) {
+                // 1c (textured floor). Repeating world-space overhead tile texture.
                 // Layer 1's withTransform already applies OBLIQUE_Y_SCALE = 0.78f once.
-                rects.forEach { r ->
+                for (r in visibleWalkableRects) {
                     drawRect(
-                        brush = tempEarthFloorBrush,
+                        brush = floorBrush,
                         topLeft = Offset(r.x, r.y),
                         size = Size(r.width, r.height)
                     )
                 }
             } else {
-                // 1c. Stone tile grid across walkable floor
+                // 1c. Stone tile grid across visible portion of walkable floor
                 val tileStep = 70f
-                rects.forEach { r ->
-                    var gx = ((r.x / tileStep).toInt() + 1) * tileStep
-                    while (gx < r.x + r.width) {
-                        drawLine(
-                            color = frame.zone.groundAccentColorArgb.toComposeColor().copy(alpha = 0.42f),
-                            start = Offset(gx, r.y),
-                            end = Offset(gx, r.y + r.height),
-                            strokeWidth = 1.4f
-                        )
-                        gx += tileStep
+                for (r in visibleWalkableRects) {
+                    val xRange = visibleGridRange(
+                        rectStart = r.x,
+                        rectEnd = r.x + r.width,
+                        viewStart = viewport.worldRect.left,
+                        viewEnd = viewport.worldRect.right,
+                        step = tileStep
+                    )
+                    if (xRange != null) {
+                        var gx = xRange.first
+                        while (gx <= xRange.second) {
+                            drawLine(
+                                color = accentTileColor,
+                                start = Offset(gx, r.y),
+                                end = Offset(gx, r.y + r.height),
+                                strokeWidth = 1.4f
+                            )
+                            gx += tileStep
+                        }
                     }
-                    var gy = ((r.y / tileStep).toInt() + 1) * tileStep
-                    while (gy < r.y + r.height) {
-                        drawLine(
-                            color = frame.zone.groundAccentColorArgb.toComposeColor().copy(alpha = 0.42f),
-                            start = Offset(r.x, gy),
-                            end = Offset(r.x + r.width, gy),
-                            strokeWidth = 1.4f
-                        )
-                        gy += tileStep
+                    val yRange = visibleGridRange(
+                        rectStart = r.y,
+                        rectEnd = r.y + r.height,
+                        viewStart = viewport.worldRect.top,
+                        viewEnd = viewport.worldRect.bottom,
+                        step = tileStep
+                    )
+                    if (yRange != null) {
+                        var gy = yRange.first
+                        while (gy <= yRange.second) {
+                            drawLine(
+                                color = accentTileColor,
+                                start = Offset(r.x, gy),
+                                end = Offset(r.x + r.width, gy),
+                                strokeWidth = 1.4f
+                            )
+                            gy += tileStep
+                        }
                     }
                 }
             }
 
-            if (frame.zone.id == ZoneId.FINAL_SANCTUM.name) {
+            if (finalSanctumRadialBrush != null &&
+                isRectVisibleInWorld(100f, 180f, 720f, 720f, viewport)
+            ) {
                 drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFF332054).copy(alpha = 0.48f), Color.Transparent),
-                        center = Offset(460f, 540f),
-                        radius = 360f
-                    ),
+                    brush = finalSanctumRadialBrush,
                     radius = 360f,
                     center = Offset(460f, 540f)
                 )
             }
 
             // 2. Ambient particles on ground plane
-            frame.ambientParticles.forEach { pt ->
+            for (pt in frame.ambientParticles) {
+                if (!isParticleVisible(pt, viewport)) continue
                 drawDiamond(
                     center = Offset(pt.position.x, pt.position.y),
                     radius = pt.size,
-                    color = pt.colorArgb.toComposeColor().copy(alpha = pt.alpha)
+                    color = pt.colorArgb.toComposeColor().copy(alpha = pt.alpha),
+                    scratchPath = scratchDiamondPath
                 )
             }
 
             // 3. Cardinal Exits (ground threshold seals)
-            frame.zone.exits.forEach { exit ->
+            for (exit in frame.zone.exits) {
+                if (!isExitFloorVisible(exit, viewport)) continue
                 val center = Offset(exit.position.x, exit.position.y)
                 val exitColor = exit.accentColorArgb.toComposeColor()
                 drawDiamond(
                     center = center,
                     radius = exit.radius * 0.88f,
-                    color = exitColor.copy(alpha = 0.20f)
+                    color = exitColor.copy(alpha = 0.20f),
+                    scratchPath = scratchDiamondPath
                 )
                 drawDiamondOutline(
                     center = center,
                     radius = exit.radius * 0.88f,
                     color = exitColor.copy(alpha = 0.92f),
-                    strokeWidth = 2.8f
+                    strokeWidth = 2.8f,
+                    scratchPath = scratchDiamondPath
                 )
                 drawDiamondOutline(
                     center = center,
                     radius = exit.radius * 0.56f,
                     color = exitColor.copy(alpha = 0.50f),
-                    strokeWidth = 1.6f
+                    strokeWidth = 1.6f,
+                    scratchPath = scratchDiamondPath
                 )
             }
 
             // 4. Interactable floor rings
-            frame.zone.interactables.forEach { node ->
+            for (node in frame.zone.interactables) {
+                if (!isInteractableFloorVisible(node, viewport)) continue
                 val center = Offset(node.position.x, node.position.y)
                 val ringColor = if (node.type == InteractableType.MIRROR_PORTAL) {
                     if (frame.unlockedSigilsCount >= 4) BurnishedGold else Color(0xFF4B5563)
@@ -432,7 +566,8 @@ fun WorldCanvas(
             }
 
             // 5. Ground Effects & Telegraphs (exact circular hitboxes projected cleanly onto 60° plane)
-            frame.groundEffects.forEach { eff ->
+            for (eff in frame.groundEffects) {
+                if (!isGroundEffectVisible(eff, viewport)) continue
                 drawGroundEffect(eff, Offset(eff.position.x, eff.position.y))
             }
         }
@@ -446,100 +581,136 @@ fun WorldCanvas(
                 top = -(frame.playerPos.y + shakeOffset.y) * OBLIQUE_Y_SCALE
             )
         }) {
-            val depthSprites = ArrayList<DepthSprite>(
-                frame.zone.obstacles.size +
-                    frame.zone.interactables.size +
-                    frame.enemies.size + 1
-            )
+            depthSprites.clear()
+            val obstacleAccentColor = frame.zone.groundAccentColorArgb.toComposeColor()
 
-            // Obstacles sorted by their front base edge
-            frame.zone.obstacles.forEach { obs ->
-                val bottomY = (obs.y + obs.height) * OBLIQUE_Y_SCALE
-                val boulderBitmap = if (
-                    tempEarthBoulderBitmap != null &&
-                    shouldUseTempEarthBoulderForObstacle(frame.zone.id, obs)
-                ) {
-                    tempEarthBoulderBitmap
+            // Obstacles sorted by their front base edge (culled before creating DepthSprite entries)
+            for (obsIndex in frame.zone.obstacles.indices) {
+                val obs = frame.zone.obstacles[obsIndex]
+                val obsSpec = resolvedObstacleSpecs.getOrNull(obsIndex)
+                val cachedAsset = obsSpec?.let { activeVisualCache.getIfCached(it.key) }
+                val spriteBitmap = cachedAsset?.imageBitmap
+                val placement = if (obsSpec != null && spriteBitmap != null) {
+                    cachedObstaclePlacements.getOrNull(obsIndex) ?: computeSpritePlacement(
+                        spec = obsSpec,
+                        obs = obs,
+                        bitmapWidthPx = spriteBitmap.width,
+                        bitmapHeightPx = spriteBitmap.height,
+                        obliqueYScale = OBLIQUE_Y_SCALE
+                    ).also { computed ->
+                        if (obsIndex < cachedObstaclePlacements.size) {
+                            cachedObstaclePlacements[obsIndex] = computed
+                        }
+                    }
                 } else {
                     null
                 }
+                if (!isObstacleVisible(obs, viewport, OBLIQUE_Y_SCALE, placement, obsSpec)) continue
+
+                val bottomY = (obs.y + obs.height) * OBLIQUE_Y_SCALE
                 depthSprites += DepthSprite(bottomY) {
-                    if (boulderBitmap != null) {
-                        drawTempEarthBoulderOblique(obs, boulderBitmap)
+                    if (cachedAsset != null && placement != null && spriteBitmap != null) {
+                        drawSpriteObstacleOblique(obs, cachedAsset, spriteBitmap, placement)
                     } else {
-                        drawObstacleOblique(obs, frame.zone.groundAccentColorArgb.toComposeColor())
+                        drawObstacleOblique(obs, obstacleAccentColor, scratchEntityPath, scratchDiamondPath)
                     }
                 }
             }
 
             // Upright Interactables
-            frame.zone.interactables.forEach { node ->
+            for (node in frame.zone.interactables) {
+                if (!isInteractableObliqueVisible(node, viewport, OBLIQUE_Y_SCALE)) continue
                 val groundAnchor = Offset(node.position.x, node.position.y * OBLIQUE_Y_SCALE)
                 depthSprites += DepthSprite(groundAnchor.y) {
-                    drawInteractableOblique(node, groundAnchor, frame)
+                    drawInteractableOblique(
+                        node = node,
+                        anchor = groundAnchor,
+                        frame = frame,
+                        archOuterPath = scratchArchOuterPath,
+                        archInnerPath = scratchArchInnerPath,
+                        entityPath = scratchEntityPath,
+                        diamondPath = scratchDiamondPath
+                    )
                 }
             }
 
             // Upright Enemies
-            frame.enemies.forEach { enemy ->
+            for (enemy in frame.enemies) {
+                if (!isEnemyVisible(enemy, viewport, OBLIQUE_Y_SCALE)) continue
                 val groundAnchor = Offset(enemy.position.x, enemy.position.y * OBLIQUE_Y_SCALE)
                 depthSprites += DepthSprite(groundAnchor.y) {
-                    drawEnemyOblique(enemy, groundAnchor)
+                    drawEnemyOblique(enemy, groundAnchor, scratchEntityPath, scratchDiamondPath)
                 }
             }
 
-            // Upright Hero
+            // Upright Hero (camera anchor, always visible)
             val heroAnchor = Offset(frame.playerPos.x, frame.playerPos.y * OBLIQUE_Y_SCALE)
             depthSprites += DepthSprite(heroAnchor.y) {
-                drawPlayerOblique(frame, heroAnchor)
+                drawPlayerOblique(
+                    frame = frame,
+                    anchor = heroAnchor,
+                    entityPath = scratchEntityPath,
+                    diamondPath = scratchDiamondPath,
+                    characterLayerSet = characterLayerSet,
+                    hoodAppearance = hoodAppearance,
+                    visualCache = activeVisualCache,
+                    lastPlayerCardinal = lastPlayerCardinal
+                )
             }
 
             depthSprites.sortBy { it.sortY }
-            depthSprites.forEach { sprite ->
+            for (sprite in depthSprites) {
                 sprite.draw(this)
             }
 
             // Projectiles flying cleanly above tilted floor
-            frame.projectiles.forEach { proj ->
-                drawProjectileOblique(proj)
+            for (proj in frame.projectiles) {
+                if (!isProjectileVisible(proj, viewport, OBLIQUE_Y_SCALE)) continue
+                drawProjectileOblique(proj, scratchEntityPath)
             }
 
             // Exit & Interactable Labels (non-squashed, revealed only on tap or proximity)
-            frame.zone.exits.forEach { exit ->
+            for (exit in frame.zone.exits) {
                 val exitId = "exit_${exit.targetZone}"
                 val showLabel = frame.playerPos.distanceTo(exit.position) <= exit.radius + 68f ||
                     frame.tappedEntityId == exitId
                 if (showLabel) {
                     val anchor = Offset(exit.position.x, exit.position.y * OBLIQUE_Y_SCALE)
+                    val labelCenter = anchor + Offset(0f, exit.radius * OBLIQUE_Y_SCALE + 12f)
+                    if (!isLabelVisible(labelCenter.x, labelCenter.y, 120f, 20f * textScaleFactor, viewport)) continue
                     drawLabel(
                         textMeasurer = textMeasurer,
                         text = exit.label,
-                        center = anchor + Offset(0f, exit.radius * OBLIQUE_Y_SCALE + 12f),
+                        center = labelCenter,
                         color = exit.accentColorArgb.toComposeColor(),
                         style = labelStyle
                     )
                 }
             }
 
-            frame.zone.interactables.forEach { node ->
+            for (node in frame.zone.interactables) {
                 val showLabel = frame.playerPos.distanceTo(node.position) <= node.radius + 68f ||
                     frame.tappedEntityId == node.id
                 if (showLabel) {
                     val anchor = Offset(node.position.x, node.position.y * OBLIQUE_Y_SCALE)
                     if (node.type == InteractableType.MIRROR_PORTAL) {
+                        val labelCenter = anchor + Offset(0f, -64f)
+                        if (!isLabelVisible(labelCenter.x, labelCenter.y, 120f, 20f * textScaleFactor, viewport)) continue
                         val unlocked = frame.unlockedSigilsCount >= 4
                         drawLabel(
                             textMeasurer = textMeasurer,
                             text = if (unlocked) "Mirror Portal (OPEN)" else "Portal (${frame.unlockedSigilsCount}/4 Sigils)",
-                            center = anchor + Offset(0f, -64f),
+                            center = labelCenter,
                             color = if (unlocked) BurnishedGold else ParchmentInk,
                             style = labelStyle
                         )
                     } else {
+                        val labelCenter = anchor + Offset(0f, -46f)
+                        if (!isLabelVisible(labelCenter.x, labelCenter.y, 120f, 20f * textScaleFactor, viewport)) continue
                         drawLabel(
                             textMeasurer = textMeasurer,
                             text = node.label,
-                            center = anchor + Offset(0f, -46f),
+                            center = labelCenter,
                             color = ParchmentInk,
                             style = labelStyle
                         )
@@ -548,9 +719,10 @@ fun WorldCanvas(
             }
 
             // Floating Combat Text
-            frame.floatingTexts.forEach { ft ->
-                val alpha = (ft.remainingSec / ft.totalSec).coerceIn(0f, 1f)
+            for (ft in frame.floatingTexts) {
                 val pos = Offset(ft.position.x, ft.position.y * OBLIQUE_Y_SCALE - 18f)
+                if (!isLabelVisible(pos.x, pos.y, 70f, 18f * textScaleFactor, viewport)) continue
+                val alpha = (ft.remainingSec / ft.totalSec).coerceIn(0f, 1f)
                 drawLabel(
                     textMeasurer = textMeasurer,
                     text = ft.text,
@@ -563,10 +735,21 @@ fun WorldCanvas(
     }
 }
 
+private val MIRROR_PORTAL_CARDINAL_PIPS = listOf(
+    Triple(ElementType.AIR, Offset(0f, -52f), AirYellow),
+    Triple(ElementType.WATER, Offset(32f, -22f), WaterBlue),
+    Triple(ElementType.FIRE, Offset(-32f, -22f), FireRed),
+    Triple(ElementType.EARTH, Offset(0f, 8f), EarthGreen)
+)
+
 private fun DrawScope.drawInteractableOblique(
     node: InteractableNode,
     anchor: Offset,
-    frame: GameWorldFrame
+    frame: GameWorldFrame,
+    archOuterPath: Path,
+    archInnerPath: Path,
+    entityPath: Path,
+    diamondPath: Path
 ) {
     when (node.type) {
         InteractableType.MIRROR_PORTAL -> {
@@ -582,20 +765,22 @@ private fun DrawScope.drawInteractableOblique(
             // Upright stone archway
             val archW = 48f
             val archH = 54f
-            val archOuter = Path().apply {
+            archOuterPath.reset()
+            archOuterPath.apply {
                 moveTo(anchor.x - archW / 2f, anchor.y + 2f)
                 lineTo(anchor.x - archW / 2f, anchor.y - archH * 0.58f)
                 quadraticTo(anchor.x, anchor.y - archH * 1.15f, anchor.x + archW / 2f, anchor.y - archH * 0.58f)
                 lineTo(anchor.x + archW / 2f, anchor.y + 2f)
                 close()
             }
-            drawPath(archOuter, color = ObsidianVoid)
-            drawPath(archOuter, color = portalColor, style = Stroke(width = if (unlocked) 3.4f else 2.2f))
+            drawPath(archOuterPath, color = ObsidianVoid)
+            drawPath(archOuterPath, color = portalColor, style = Stroke(width = if (unlocked) 3.4f else 2.2f))
 
             // Inner mirror surface
             val innerW = 30f
             val innerH = 38f
-            val archInner = Path().apply {
+            archInnerPath.reset()
+            archInnerPath.apply {
                 moveTo(anchor.x - innerW / 2f, anchor.y)
                 lineTo(anchor.x - innerW / 2f, anchor.y - innerH * 0.56f)
                 quadraticTo(anchor.x, anchor.y - innerH * 1.1f, anchor.x + innerW / 2f, anchor.y - innerH * 0.56f)
@@ -603,33 +788,34 @@ private fun DrawScope.drawInteractableOblique(
                 close()
             }
             drawPath(
-                archInner,
+                archInnerPath,
                 color = if (unlocked) BurnishedGold.copy(alpha = 0.34f) else Color(0xFF1F2433)
             )
             if (unlocked) {
-                drawDiamond(center = anchor + Offset(0f, -20f), radius = 11f, color = BurnishedGold.copy(alpha = 0.85f))
+                drawDiamond(
+                    center = anchor + Offset(0f, -20f),
+                    radius = 11f,
+                    color = BurnishedGold.copy(alpha = 0.85f),
+                    scratchPath = diamondPath
+                )
             }
 
             // 4 element-specific cardinal sigil lights orbiting the archway
-            val cardinalPips = listOf(
-                Triple(ElementType.AIR, Offset(0f, -52f), AirYellow),
-                Triple(ElementType.WATER, Offset(32f, -22f), WaterBlue),
-                Triple(ElementType.FIRE, Offset(-32f, -22f), FireRed),
-                Triple(ElementType.EARTH, Offset(0f, 8f), EarthGreen)
-            )
-            cardinalPips.forEach { (elem, off, pipColor) ->
+            MIRROR_PORTAL_CARDINAL_PIPS.forEach { (elem, off, pipColor) ->
                 val lit = elem in frame.unlockedSigilElements
                 drawDiamond(
                     center = anchor + off,
                     radius = if (lit) 6.2f else 4.5f,
-                    color = if (lit) pipColor else Color(0xFF374151)
+                    color = if (lit) pipColor else Color(0xFF374151),
+                    scratchPath = diamondPath
                 )
                 if (lit) {
                     drawDiamondOutline(
                         center = anchor + off,
                         radius = 7.8f,
                         color = Color.White.copy(alpha = 0.78f),
-                        strokeWidth = 1.4f
+                        strokeWidth = 1.4f,
+                        scratchPath = diamondPath
                     )
                 }
             }
@@ -642,14 +828,15 @@ private fun DrawScope.drawInteractableOblique(
                 topLeft = anchor + Offset(-16f, -4f),
                 size = Size(32f, 12f)
             )
-            val robe = Path().apply {
+            entityPath.reset()
+            entityPath.apply {
                 moveTo(anchor.x, anchor.y - 34f)
                 lineTo(anchor.x + 14f, anchor.y + 2f)
                 lineTo(anchor.x - 14f, anchor.y + 2f)
                 close()
             }
-            drawPath(robe, color = Color(0xFF1F2437))
-            drawPath(robe, color = node.accentColorArgb.toComposeColor(), style = Stroke(width = 2.4f))
+            drawPath(entityPath, color = Color(0xFF1F2437))
+            drawPath(entityPath, color = node.accentColorArgb.toComposeColor(), style = Stroke(width = 2.4f))
             drawCircle(color = ObsidianVoid, radius = 8f, center = anchor + Offset(0f, -34f))
             drawCircle(color = node.accentColorArgb.toComposeColor(), radius = 8f, center = anchor + Offset(0f, -34f), style = Stroke(width = 2.2f))
             // Staff
@@ -659,7 +846,12 @@ private fun DrawScope.drawInteractableOblique(
                 end = anchor + Offset(16f, -36f),
                 strokeWidth = 2.2f
             )
-            drawDiamond(center = anchor + Offset(16f, -38f), radius = 4.2f, color = node.accentColorArgb.toComposeColor())
+            drawDiamond(
+                center = anchor + Offset(16f, -38f),
+                radius = 4.2f,
+                color = node.accentColorArgb.toComposeColor(),
+                scratchPath = diamondPath
+            )
         }
 
         InteractableType.HEARTH_FOUNTAIN -> {
@@ -686,7 +878,12 @@ private fun DrawScope.drawInteractableOblique(
                 topLeft = anchor + Offset(-17f, -24f),
                 size = Size(34f, 12f)
             )
-            drawDiamond(center = anchor + Offset(0f, -28f), radius = 7f, color = nodeAccent)
+            drawDiamond(
+                center = anchor + Offset(0f, -28f),
+                radius = 7f,
+                color = nodeAccent,
+                scratchPath = diamondPath
+            )
         }
 
         InteractableType.SPELLWRIGHT_ALTAR -> {
@@ -706,7 +903,12 @@ private fun DrawScope.drawInteractableOblique(
                 size = Size(32f, 22f),
                 style = Stroke(width = 2.2f)
             )
-            drawDiamond(center = anchor + Offset(0f, -32f), radius = 9f, color = BurnishedGold)
+            drawDiamond(
+                center = anchor + Offset(0f, -32f),
+                radius = 9f,
+                color = BurnishedGold,
+                scratchPath = diamondPath
+            )
         }
 
         InteractableType.LORE_TABLET -> {
@@ -716,7 +918,8 @@ private fun DrawScope.drawInteractableOblique(
                 topLeft = anchor + Offset(-16f, -4f),
                 size = Size(32f, 12f)
             )
-            val stele = Path().apply {
+            entityPath.reset()
+            entityPath.apply {
                 moveTo(anchor.x - 12f, anchor.y)
                 lineTo(anchor.x - 10f, anchor.y - 34f)
                 lineTo(anchor.x, anchor.y - 42f)
@@ -724,9 +927,14 @@ private fun DrawScope.drawInteractableOblique(
                 lineTo(anchor.x + 12f, anchor.y)
                 close()
             }
-            drawPath(stele, color = Color(0xFF1F2738))
-            drawPath(stele, color = nodeAccent, style = Stroke(width = 2.4f))
-            drawDiamond(center = anchor + Offset(0f, -22f), radius = 5.5f, color = nodeAccent)
+            drawPath(entityPath, color = Color(0xFF1F2738))
+            drawPath(entityPath, color = nodeAccent, style = Stroke(width = 2.4f))
+            drawDiamond(
+                center = anchor + Offset(0f, -22f),
+                radius = 5.5f,
+                color = nodeAccent,
+                scratchPath = diamondPath
+            )
         }
 
         InteractableType.TRAINING_CONTROLLER -> {
@@ -749,28 +957,35 @@ private fun DrawScope.drawInteractableOblique(
                 style = Stroke(width = 2f)
             )
             // Angled slate plinth
-            val plinth = Path().apply {
+            entityPath.reset()
+            entityPath.apply {
                 moveTo(anchor.x - 13f, anchor.y - 14f)
                 lineTo(anchor.x - 10f, anchor.y - 28f)
                 lineTo(anchor.x + 10f, anchor.y - 28f)
                 lineTo(anchor.x + 13f, anchor.y - 14f)
                 close()
             }
-            drawPath(plinth, color = Color(0xFF283146))
-            drawPath(plinth, color = NeutralGrayReadyBorder, style = Stroke(width = 1.8f))
+            drawPath(entityPath, color = Color(0xFF283146))
+            drawPath(entityPath, color = NeutralGrayReadyBorder, style = Stroke(width = 1.8f))
             // Neutral diamond selector crest above plinth
-            drawDiamond(center = anchor + Offset(0f, -36f), radius = 7.5f, color = nodeAccent)
+            drawDiamond(
+                center = anchor + Offset(0f, -36f),
+                radius = 7.5f,
+                color = nodeAccent,
+                scratchPath = diamondPath
+            )
             drawDiamondOutline(
                 center = anchor + Offset(0f, -36f),
                 radius = 10f,
                 color = NeutralGrayReadyBorder.copy(alpha = 0.9f),
-                strokeWidth = 1.5f
+                strokeWidth = 1.5f,
+                scratchPath = diamondPath
             )
         }
     }
 }
 
-private fun DrawScope.drawProjectileOblique(proj: ProjectileEntity) {
+private fun DrawScope.drawProjectileOblique(proj: ProjectileEntity, entityPath: Path) {
     val p = Offset(proj.position.x, proj.position.y * OBLIQUE_Y_SCALE - 11f)
     val angle = atan2(proj.velocity.y * OBLIQUE_Y_SCALE, proj.velocity.x) * (180f / PI.toFloat())
     when (proj.visual) {
@@ -778,14 +993,15 @@ private fun DrawScope.drawProjectileOblique(proj: ProjectileEntity) {
             rotate(degrees = angle, pivot = p) {
                 val len = proj.radius * 2.6f
                 val halfH = proj.radius * 0.42f
-                val lance = Path().apply {
+                entityPath.reset()
+                entityPath.apply {
                     moveTo(p.x + len, p.y)
                     lineTo(p.x - len * 0.7f, p.y - halfH)
                     lineTo(p.x - len * 0.45f, p.y)
                     lineTo(p.x - len * 0.7f, p.y + halfH)
                     close()
                 }
-                drawPath(path = lance, color = proj.element.composeColor)
+                drawPath(path = entityPath, color = proj.element.composeColor)
                 drawLine(
                     color = Color.White.copy(alpha = 0.9f),
                     start = Offset(p.x - len * 0.45f, p.y),
@@ -838,21 +1054,23 @@ private fun DrawScope.drawProjectileOblique(proj: ProjectileEntity) {
 
         ProjectileVisual.SHARD -> {
             rotate(degrees = angle, pivot = p) {
-                val shard = Path().apply {
+                entityPath.reset()
+                entityPath.apply {
                     moveTo(p.x + proj.radius * 1.45f, p.y)
                     lineTo(p.x - proj.radius * 0.65f, p.y - proj.radius * 0.65f)
                     lineTo(p.x - proj.radius * 0.2f, p.y)
                     lineTo(p.x - proj.radius * 0.65f, p.y + proj.radius * 0.65f)
                     close()
                 }
-                drawPath(path = shard, color = proj.element.composeColor)
-                drawPath(path = shard, color = Color.White.copy(alpha = 0.78f), style = Stroke(width = 1.6f))
+                drawPath(path = entityPath, color = proj.element.composeColor)
+                drawPath(path = entityPath, color = Color.White.copy(alpha = 0.78f), style = Stroke(width = 1.6f))
             }
         }
 
         ProjectileVisual.BOULDER -> {
             val r = proj.radius
-            val rockPath = Path().apply {
+            entityPath.reset()
+            entityPath.apply {
                 moveTo(p.x - r * 0.72f, p.y - r * 0.42f)
                 lineTo(p.x - r * 0.12f, p.y - r * 0.94f)
                 lineTo(p.x + r * 0.66f, p.y - r * 0.58f)
@@ -868,8 +1086,8 @@ private fun DrawScope.drawProjectileOblique(proj: ProjectileEntity) {
                 topLeft = Offset(p.x - r * 0.9f, p.y + r * 0.55f),
                 size = Size(r * 1.8f, r * 0.55f)
             )
-            drawPath(path = rockPath, color = Color(0xFF5D5348))
-            drawPath(path = rockPath, color = EarthGreen.copy(alpha = 0.75f), style = Stroke(width = 2.4f))
+            drawPath(path = entityPath, color = Color(0xFF5D5348))
+            drawPath(path = entityPath, color = EarthGreen.copy(alpha = 0.75f), style = Stroke(width = 2.4f))
             // Inner stone facet highlight
             drawLine(
                 color = ParchmentInk.copy(alpha = 0.45f),
@@ -881,7 +1099,16 @@ private fun DrawScope.drawProjectileOblique(proj: ProjectileEntity) {
     }
 }
 
-private fun DrawScope.drawPlayerOblique(frame: GameWorldFrame, anchor: Offset) {
+private fun DrawScope.drawPlayerOblique(
+    frame: GameWorldFrame,
+    anchor: Offset,
+    entityPath: Path,
+    diamondPath: Path,
+    characterLayerSet: CharacterLayerSet? = null,
+    hoodAppearance: HoodAppearance = HoodAppearance.HOOD_DOWN,
+    visualCache: VisualAssetCache? = null,
+    lastPlayerCardinal: Array<FacingCardinal>? = null
+) {
     val accent = frame.selectedElement.composeColor
 
     // Ground contact shadow + foreshortened aura ring
@@ -927,25 +1154,64 @@ private fun DrawScope.drawPlayerOblique(frame: GameWorldFrame, anchor: Offset) {
     val angle = atan2(frame.playerFacing.y * OBLIQUE_Y_SCALE, frame.playerFacing.x) * (180f / PI.toFloat())
     val bodyCenter = anchor + Offset(0f, -15f)
     rotate(degrees = angle, pivot = bodyCenter) {
-        val pointer = Path().apply {
+        entityPath.reset()
+        entityPath.apply {
             moveTo(bodyCenter.x + 28f, bodyCenter.y)
             lineTo(bodyCenter.x + 15f, bodyCenter.y - 7f)
             lineTo(bodyCenter.x + 15f, bodyCenter.y + 7f)
             close()
         }
-        drawPath(pointer, color = accent.copy(alpha = 0.92f))
+        drawPath(entityPath, color = accent.copy(alpha = 0.92f))
     }
 
-    // Upright cloaked adventurer figure (reads clearly at 60° angle)
-    val cloak = Path().apply {
+    // Attempt layered sprite presentation when enabled and cached; fall back cleanly to geometry.
+    if (characterLayerSet != null && visualCache != null) {
+        val bodySpec = characterLayerSet.bodyLayer
+        val bodyBitmap = visualCache.getIfCached(bodySpec.key)?.imageBitmap
+        if (bodyBitmap != null) {
+            val prevCardinal = lastPlayerCardinal?.get(0) ?: FacingCardinal.SOUTH
+            val cardinal = resolveCardinalDirection(frame.playerFacing, prevCardinal)
+            lastPlayerCardinal?.set(0, cardinal)
+            val animState = if (frame.isPlayerMoving) CharacterAnimState.WALK else CharacterAnimState.IDLE
+            val bodyFrame = bodySpec.resolveFrame(
+                direction = cardinal,
+                animState = animState,
+                elapsedSec = frame.simulationElapsedSec,
+                actualSheetWidthPx = bodyBitmap.width,
+                actualSheetHeightPx = bodyBitmap.height
+            )
+            if (bodyFrame != null) {
+                drawCharacterSpriteLayer(bodyBitmap, bodySpec, bodyFrame, anchor)
+                val cloakSpec = characterLayerSet.activeCloakLayer(hoodAppearance)
+                val cloakBitmap = cloakSpec?.let { visualCache.getIfCached(it.key)?.imageBitmap }
+                if (cloakSpec != null && cloakBitmap != null) {
+                    val cloakFrame = cloakSpec.resolveFrame(
+                        direction = cardinal,
+                        animState = animState,
+                        elapsedSec = frame.simulationElapsedSec,
+                        actualSheetWidthPx = cloakBitmap.width,
+                        actualSheetHeightPx = cloakBitmap.height
+                    )
+                    if (cloakFrame != null) {
+                        drawCharacterSpriteLayer(cloakBitmap, cloakSpec, cloakFrame, anchor)
+                    }
+                }
+                return
+            }
+        }
+    }
+
+    // Upright cloaked adventurer figure (geometric fallback & default outside DEBUG_TRAINING sprite proof)
+    entityPath.reset()
+    entityPath.apply {
         moveTo(anchor.x, anchor.y - 34f)
         lineTo(anchor.x + 16f, anchor.y - 3f)
         lineTo(anchor.x, anchor.y + 2f)
         lineTo(anchor.x - 16f, anchor.y - 3f)
         close()
     }
-    drawPath(cloak, color = ObsidianVoid)
-    drawPath(cloak, color = accent, style = Stroke(width = 3f))
+    drawPath(entityPath, color = ObsidianVoid)
+    drawPath(entityPath, color = accent, style = Stroke(width = 3f))
 
     // Hood / head crest + central gold compass badge
     drawCircle(
@@ -959,10 +1225,47 @@ private fun DrawScope.drawPlayerOblique(frame: GameWorldFrame, anchor: Offset) {
         center = anchor + Offset(0f, -31f),
         style = Stroke(width = 2.2f)
     )
-    drawDiamond(center = anchor + Offset(0f, -14f), radius = 7.2f, color = BurnishedGold)
+    drawDiamond(
+        center = anchor + Offset(0f, -14f),
+        radius = 7.2f,
+        color = BurnishedGold,
+        scratchPath = diamondPath
+    )
 }
 
-private fun DrawScope.drawEnemyOblique(enemy: EnemyEntity, anchor: Offset) {
+private fun DrawScope.drawCharacterSpriteLayer(
+    sheetBitmap: ImageBitmap,
+    spec: CharacterSpriteSheetSpec,
+    resolved: ResolvedCharacterFrame,
+    anchor: Offset
+) {
+    // Mirror horizontally around the exact foot anchor so WEST stays aligned with body and cloak.
+    withTransform({
+        translate(left = anchor.x, top = anchor.y)
+        scale(
+            scaleX = if (resolved.mirrorX) -resolved.scale else resolved.scale,
+            scaleY = resolved.scale,
+            pivot = Offset.Zero
+        )
+        translate(left = -resolved.anchorXPx, top = -resolved.anchorYPx)
+    }) {
+        drawImage(
+            image = sheetBitmap,
+            srcOffset = IntOffset(resolved.srcX, resolved.srcY),
+            srcSize = IntSize(resolved.srcWidthPx, resolved.srcHeightPx),
+            dstOffset = IntOffset.Zero,
+            dstSize = IntSize(resolved.srcWidthPx, resolved.srcHeightPx),
+            filterQuality = spec.filterMode.toFilterQuality()
+        )
+    }
+}
+
+private fun DrawScope.drawEnemyOblique(
+    enemy: EnemyEntity,
+    anchor: Offset,
+    entityPath: Path,
+    diamondPath: Path
+) {
     val r = enemy.radius
     val color = enemy.element.composeColor
 
@@ -981,7 +1284,8 @@ private fun DrawScope.drawEnemyOblique(enemy: EnemyEntity, anchor: Offset) {
             center = bodyCenter,
             radius = r + 6f,
             color = EarthGreen.copy(alpha = 0.85f),
-            strokeWidth = 2.2f
+            strokeWidth = 2.2f,
+            scratchPath = diamondPath
         )
     }
 
@@ -1001,28 +1305,19 @@ private fun DrawScope.drawEnemyOblique(enemy: EnemyEntity, anchor: Offset) {
     }
     val angleOffset = atan2(enemy.facing.y * OBLIQUE_Y_SCALE, enemy.facing.x)
 
-    // Lower 3D skirt depth shadow shifted slightly downward
-    val skirtPath = Path().apply {
-        for (i in 0 until sides) {
-            val a = angleOffset + (i * 2f * PI.toFloat() / sides)
-            val rad = if ((enemy.isBoss || enemy.isMiniBoss) && i % 2 == 0) r * 1.12f else r
-            val px = bodyCenter.x + cos(a) * rad
-            val py = bodyCenter.y + 8f + sin(a) * rad * 0.88f
-            if (i == 0) moveTo(px, py) else lineTo(px, py)
-        }
-        close()
+    // Compute polygon once and draw the lower 3D skirt shadow via a vertical translate.
+    entityPath.reset()
+    for (i in 0 until sides) {
+        val a = angleOffset + (i * 2f * PI.toFloat() / sides)
+        val rad = if ((enemy.isBoss || enemy.isMiniBoss) && i % 2 == 0) r * 1.12f else r
+        val px = bodyCenter.x + cos(a) * rad
+        val py = bodyCenter.y + sin(a) * rad * 0.88f
+        if (i == 0) entityPath.moveTo(px, py) else entityPath.lineTo(px, py)
     }
-    drawPath(path = skirtPath, color = Color(0xFF0E111B))
+    entityPath.close()
 
-    val topPath = Path().apply {
-        for (i in 0 until sides) {
-            val a = angleOffset + (i * 2f * PI.toFloat() / sides)
-            val rad = if ((enemy.isBoss || enemy.isMiniBoss) && i % 2 == 0) r * 1.12f else r
-            val px = bodyCenter.x + cos(a) * rad
-            val py = bodyCenter.y + sin(a) * rad * 0.88f
-            if (i == 0) moveTo(px, py) else lineTo(px, py)
-        }
-        close()
+    withTransform({ translate(top = 8f) }) {
+        drawPath(path = entityPath, color = Color(0xFF0E111B))
     }
 
     val fill = when {
@@ -1030,9 +1325,9 @@ private fun DrawScope.drawEnemyOblique(enemy: EnemyEntity, anchor: Offset) {
         enemy.burnTimer > 0f -> Color(0xFF451A1A)
         else -> Color(0xFF1A1F2E)
     }
-    drawPath(path = topPath, color = fill)
+    drawPath(path = entityPath, color = fill)
     drawPath(
-        path = topPath,
+        path = entityPath,
         color = when {
             enemy.isBoss -> BurnishedGold
             enemy.isMiniBoss -> Color.White
@@ -1048,7 +1343,12 @@ private fun DrawScope.drawEnemyOblique(enemy: EnemyEntity, anchor: Offset) {
             style = Stroke(width = 1.8f)
         )
     }
-    drawDiamond(center = bodyCenter, radius = r * 0.36f, color = color)
+    drawDiamond(
+        center = bodyCenter,
+        radius = r * 0.36f,
+        color = color,
+        scratchPath = diamondPath
+    )
 
     val barW = r * 2.1f
     val barH = 5f
@@ -1062,16 +1362,12 @@ private fun DrawScope.drawEnemyOblique(enemy: EnemyEntity, anchor: Offset) {
     )
 }
 
-private fun DrawScope.drawTempEarthBoulderOblique(
+private fun DrawScope.drawSpriteObstacleOblique(
     obs: ObstacleRect,
-    boulderBitmap: ImageBitmap
+    asset: CachedVisualAsset,
+    spriteBitmap: ImageBitmap,
+    placement: SpritePlacement
 ) {
-    val placement = computeTempEarthBoulderPlacement(
-        obs = obs,
-        bitmapWidthPx = boulderBitmap.width,
-        bitmapHeightPx = boulderBitmap.height
-    )
-
     // Soft elliptical ground contact shadow instead of a rectangular pillar shadow
     val shadowW = obs.width * 0.90f
     val shadowH = obs.height * 0.26f
@@ -1084,35 +1380,33 @@ private fun DrawScope.drawTempEarthBoulderOblique(
         size = Size(shadowW, shadowH)
     )
 
-    // Uniform scale anchored at the boulder's front-contact point; no ground foreshortening on the sprite.
+    // Anchored upright sprite with configurable nearest-neighbor or smooth filtering.
     withTransform({
         translate(left = placement.drawLeft, top = placement.drawTop)
-        scale(scaleX = placement.spriteScale, scaleY = placement.spriteScale, pivot = Offset.Zero)
+        scale(scaleX = placement.scaleX, scaleY = placement.scaleY, pivot = Offset.Zero)
     }) {
         drawImage(
-            image = boulderBitmap,
+            image = spriteBitmap,
             srcOffset = IntOffset.Zero,
-            srcSize = IntSize(boulderBitmap.width, boulderBitmap.height),
+            srcSize = IntSize(spriteBitmap.width, spriteBitmap.height),
             dstOffset = IntOffset.Zero,
-            dstSize = IntSize(boulderBitmap.width, boulderBitmap.height),
-            filterQuality = FilterQuality.Low
+            dstSize = IntSize(spriteBitmap.width, spriteBitmap.height),
+            filterQuality = asset.spec.filterMode.toFilterQuality()
         )
     }
 }
 
-private fun DrawScope.drawObstacleOblique(obs: ObstacleRect, accent: Color) {
+private fun DrawScope.drawObstacleOblique(
+    obs: ObstacleRect,
+    accent: Color,
+    entityPath: Path,
+    diamondPath: Path
+) {
     val baseTop = obs.y * OBLIQUE_Y_SCALE
     val baseHeight = obs.height * OBLIQUE_Y_SCALE
     val baseBottom = baseTop + baseHeight
 
-    val extrudeH = when (obs.kind) {
-        ObstacleKind.OBSIDIAN_SPIRE -> 36f
-        ObstacleKind.TOWN_HOUSE -> 30f
-        ObstacleKind.CASTLE_WALL -> 28f
-        ObstacleKind.SHARP_TREE -> 26f
-        ObstacleKind.STONE_PILLAR -> 24f
-        ObstacleKind.CORAL_REEF -> 20f
-    }
+    val extrudeH = obstacleExtrudeHeight(obs.kind)
 
     val roofFill = when (obs.kind) {
         ObstacleKind.TOWN_HOUSE -> Color(0xFF333B54)
@@ -1193,25 +1487,28 @@ private fun DrawScope.drawObstacleOblique(obs: ObstacleRect, accent: Color) {
     )
     if (obs.kind == ObstacleKind.OBSIDIAN_SPIRE) {
         val apex = Offset(obs.x + obs.width / 2f, roofTop - 16f)
-        val spire = Path().apply {
+        entityPath.reset()
+        entityPath.apply {
             moveTo(apex.x, apex.y)
             lineTo(obs.x + obs.width - 6f, roofTop + baseHeight * 0.65f)
             lineTo(obs.x + 6f, roofTop + baseHeight * 0.65f)
             close()
         }
-        drawPath(spire, color = Color(0xFF2D1E46))
-        drawPath(spire, color = edge, style = Stroke(width = 2f))
+        drawPath(entityPath, color = Color(0xFF2D1E46))
+        drawPath(entityPath, color = edge, style = Stroke(width = 2f))
     } else if (obs.kind == ObstacleKind.SHARP_TREE) {
         drawDiamond(
             center = Offset(obs.x + obs.width / 2f, roofTop + baseHeight * 0.35f),
             radius = min(obs.width, baseHeight) * 0.45f,
-            color = Color(0xFF1F4E46)
+            color = Color(0xFF1F4E46),
+            scratchPath = diamondPath
         )
         drawDiamondOutline(
             center = Offset(obs.x + obs.width / 2f, roofTop + baseHeight * 0.35f),
             radius = min(obs.width, baseHeight) * 0.45f,
             color = edge,
-            strokeWidth = 2f
+            strokeWidth = 2f,
+            scratchPath = diamondPath
         )
     }
 }
@@ -1333,14 +1630,23 @@ private fun DrawScope.drawGroundEffect(eff: GroundEffectEntity, center: Offset) 
     }
 }
 
-private fun DrawScope.drawDiamond(center: Offset, radius: Float, color: Color) {
-    val path = Path().apply {
-        moveTo(center.x, center.y - radius)
-        lineTo(center.x + radius, center.y)
-        lineTo(center.x, center.y + radius)
-        lineTo(center.x - radius, center.y)
-        close()
-    }
+private fun Path.setDiamond(center: Offset, radius: Float) {
+    reset()
+    moveTo(center.x, center.y - radius)
+    lineTo(center.x + radius, center.y)
+    lineTo(center.x, center.y + radius)
+    lineTo(center.x - radius, center.y)
+    close()
+}
+
+private fun DrawScope.drawDiamond(
+    center: Offset,
+    radius: Float,
+    color: Color,
+    scratchPath: Path? = null
+) {
+    val path = scratchPath ?: Path()
+    path.setDiamond(center, radius)
     drawPath(path = path, color = color)
 }
 
@@ -1348,15 +1654,11 @@ private fun DrawScope.drawDiamondOutline(
     center: Offset,
     radius: Float,
     color: Color,
-    strokeWidth: Float
+    strokeWidth: Float,
+    scratchPath: Path? = null
 ) {
-    val path = Path().apply {
-        moveTo(center.x, center.y - radius)
-        lineTo(center.x + radius, center.y)
-        lineTo(center.x, center.y + radius)
-        lineTo(center.x - radius, center.y)
-        close()
-    }
+    val path = scratchPath ?: Path()
+    path.setDiamond(center, radius)
     drawPath(path = path, color = color, style = Stroke(width = strokeWidth))
 }
 
