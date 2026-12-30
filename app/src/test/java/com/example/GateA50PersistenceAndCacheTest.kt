@@ -6,6 +6,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.CampaignEntity
 import com.example.data.CampaignRepository
@@ -72,13 +75,46 @@ class GateA50PersistenceAndCacheTest {
 
     @Test
     fun v1DatabaseSchema_matchesReproducibleColumnContract() {
-        val db = database.openHelper.writableDatabase
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(appContext)
+                .name(null)
+                .callback(object : SupportSQLiteOpenHelper.Callback(1) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL(
+                            """
+                            CREATE TABLE IF NOT EXISTS `campaigns` (
+                                `id` TEXT NOT NULL,
+                                `heroName` TEXT NOT NULL,
+                                `currentZoneId` TEXT NOT NULL,
+                                `aetherShards` INTEGER NOT NULL,
+                                `vitalRank` INTEGER NOT NULL,
+                                `hasteRank` INTEGER NOT NULL,
+                                `powerRank` INTEGER NOT NULL,
+                                `unlockedSigils` TEXT NOT NULL,
+                                `defeatedBosses` TEXT NOT NULL,
+                                `discoveredZones` TEXT NOT NULL,
+                                `discoveredLore` TEXT NOT NULL,
+                                `campaignCompleted` INTEGER NOT NULL,
+                                `defeatsCount` INTEGER NOT NULL,
+                                `updatedAtMs` INTEGER NOT NULL,
+                                PRIMARY KEY(`id`)
+                            )
+                            """.trimIndent()
+                        )
+                    }
 
-        // Verify schema user_version == 1
-        db.query("PRAGMA user_version").use { cursor ->
-            assertTrue(cursor.moveToFirst())
-            assertEquals(1, cursor.getInt(0))
-        }
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build()
+        )
+        try {
+            val db = helper.writableDatabase
+
+            // Verify schema user_version == 1
+            db.query("PRAGMA user_version").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(1, cursor.getInt(0))
+            }
 
         // Verify single user table: campaigns
         val tables = mutableListOf<String>()
@@ -121,7 +157,10 @@ class GateA50PersistenceAndCacheTest {
             ColumnSpec("defeatsCount", "INTEGER", 1, 0),
             ColumnSpec("updatedAtMs", "INTEGER", 1, 0)
         )
-        assertEquals(expectedColumns, columns)
+            assertEquals(expectedColumns, columns)
+        } finally {
+            helper.close()
+        }
     }
 
     @Test

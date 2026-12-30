@@ -168,13 +168,16 @@ class TrainingProgressionSession(
         damageLedgersByEnemyId[enemyId] = EnemyDamageLedger.empty()
     }
 
-    fun hasAwardedSlot(slotKey: String): Boolean = slotKey in rewardedSlotKeys
-
     fun ledgerFor(enemyId: Int): EnemyDamageLedger? = damageLedgersByEnemyId[enemyId]
 
     fun recordDamage(enemyId: Int, element: ElementType, hpBefore: Int, hpAfter: Int) {
         val current = damageLedgersByEnemyId[enemyId] ?: return
         damageLedgersByEnemyId[enemyId] = current.record(element, hpBefore, hpAfter)
+    }
+
+    fun recordUnattributedDamage(enemyId: Int, hpBefore: Int, hpAfter: Int) {
+        val current = damageLedgersByEnemyId[enemyId] ?: return
+        damageLedgersByEnemyId[enemyId] = current.recordUnattributed(hpBefore, hpAfter)
     }
 
     /**

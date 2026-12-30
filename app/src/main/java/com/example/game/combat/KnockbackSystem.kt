@@ -1,5 +1,6 @@
 package com.example.game.combat
 
+import com.example.game.ElementType
 import com.example.game.Vec2
 import kotlin.math.abs
 import kotlin.math.cos
@@ -49,6 +50,8 @@ data class KnockbackConfig(
  *
  * [totalDistance] stores the post-resistance distance before environmental obstruction
  * so wall-impact eligibility (`>= minWallImpactQualifyingUnits`) stays exact.
+ * [sourceElement] preserves the initiating player element for wall-impact attribution,
+ * or `null` for non-player/environmental knockback.
  */
 data class ActiveKnockback(
     val direction: Vec2,
@@ -61,7 +64,8 @@ data class ActiveKnockback(
     val wallPenaltyResolved: Boolean = false,
     val wallPenaltyWaitSec: Float = 0f,
     val wallImpactDamage: Int = KnockbackConfig.DEFAULT_WALL_IMPACT_DAMAGE_HP,
-    val wallImpactStaggerSec: Float = KnockbackConfig.DEFAULT_WALL_IMPACT_STAGGER_SEC
+    val wallImpactStaggerSec: Float = KnockbackConfig.DEFAULT_WALL_IMPACT_STAGGER_SEC,
+    val sourceElement: ElementType? = null
 ) {
     val isDisplacementComplete: Boolean
         get() = elapsedSec >= durationSec || wallContacted

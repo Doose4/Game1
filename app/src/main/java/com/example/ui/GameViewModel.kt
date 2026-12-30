@@ -7,12 +7,17 @@ import com.example.BuildConfig
 import com.example.audio.HapticEffect
 import com.example.audio.HapticPlayer
 import com.example.audio.SoundPlayer
+import com.example.data.AdventureRepository
 import com.example.data.CampaignRepository
 import com.example.data.CampaignSave
 import com.example.data.HudTextScale
 import com.example.data.UserSettings
 import com.example.data.UserSettingsStore
 import com.example.game.DebugCharacterProgressionSnapshot
+import com.example.game.OpeningAdventureRoom
+import com.example.game.adventure.AdventureSessionController
+import com.example.game.adventure.AdventureSessionEventResult
+import com.example.game.adventure.AdventureSessionUiState
 import com.example.game.DebugTrainingRoom
 import com.example.game.DialogueCatalog
 import com.example.game.DialogueRegistry
@@ -73,6 +78,12 @@ enum class UpgradeStat(val label: String, val description: String) {
     POWER("Potency", "+12% elemental spell damage per rank")
 }
 
+enum class AppScreenMode {
+    TITLE,
+    ADVENTURE,
+    TRAINING
+}
+
 class GameViewModel(
     private val repository: CampaignRepository,
     private val defaultHeroName: String = "Wanderer",
@@ -80,7 +91,8 @@ class GameViewModel(
     private val soundPlayer: SoundPlayer? = null,
     private val hapticPlayer: HapticPlayer? = null,
     private val dialogueRegistry: DialogueRegistry = DialogueCatalog,
-    private val zoneRegistry: ZoneRegistry = WorldZones
+    private val zoneRegistry: ZoneRegistry = WorldZones,
+    private val adventureRepository: AdventureRepository? = null
 ) : ViewModel() {
 
     private val _loadState = MutableStateFlow<CampaignLoadState>(CampaignLoadState.Loading)
@@ -102,10 +114,25 @@ class GameViewModel(
     private val _frameTimingSnapshot = MutableStateFlow(frameTimingTracker.snapshot())
     val frameTimingSnapshot: StateFlow<FrameTimingSnapshot> = _frameTimingSnapshot.asStateFlow()
 
+    private val _appScreenMode = MutableStateFlow(AppScreenMode.TITLE)
+    val appScreenMode: StateFlow<AppScreenMode> = _appScreenMode.asStateFlow()
+
+    val adventureController: AdventureSessionController? = adventureRepository?.let { repo ->
+        AdventureSessionController(
+            repository = repo,
+            scope = viewModelScope,
+            roomLabelResolver = OpeningAdventureRoom::roomLabel
+        )
+    }
+
+    val adventureUiState: StateFlow<AdventureSessionUiState> =
+        adventureController?.uiState ?: MutableStateFlow(AdventureSessionUiState()).asStateFlow()
+
     val availableZones: List<ZoneDefinition>
         get() = zoneRegistry.allZones
 
     private var engine: GameEngine? = null
+    private var trainingEngine: GameEngine? = null
     private var latestSave: CampaignSave? = null
     private var pendingShardsBuffer: Int = 0
     private var debugTrainingRoomEnabled: Boolean = false
@@ -115,7 +142,16 @@ class GameViewModel(
     private var isGameplayForegrounded: Boolean = true
     @Volatile
     private var resetSimulationTimingBaseline: Boolean = false
+    @Volatile
+    private var legacySaveEpoch: Long = 0L
     private val saveMutex = Mutex()
+
+    private fun activeEngine(): GameEngine? = when {
+        adventureController == null -> engine
+        _appScreenMode.value == AppScreenMode.TRAINING -> trainingEngine
+        _appScreenMode.value == AppScreenMode.ADVENTURE -> engine
+        else -> null
+    }
 
     init {
         soundPlayer?.setVolume(_userSettings.value.sfxVolume)
@@ -129,13 +165,38 @@ class GameViewModel(
         resetSimulationTimingBaseline = true
         if (!foregrounded) {
             clearMoveInput()
+            if (_appScreenMode.value == AppScreenMode.ADVENTURE) {
+                adventureController?.onAppSuspended()
+            }
         } else if (!wasForegrounded) {
+            if (_appScreenMode.value == AppScreenMode.ADVENTURE) {
+                adventureController?.onAppForegrounded()
+            }
             // Timing baseline reset ensures zero elapsed background time is simulated on resume.
             resetSimulationTimingBaseline = true
         }
     }
 
     private fun bootstrapAndObserve() {
+        val controller = adventureController
+        if (controller != null) {
+            viewModelScope.launch {
+                _loadState.value = CampaignLoadState.Loading
+                controller.loadOrRefresh()
+                // Production Room v2 entry never creates, converts, or overwrites legacy campaigns.
+                val neutralPlaceholder = CampaignSave(
+                    id = CampaignRepository.PRIMARY_CAMPAIGN_ID,
+                    heroName = defaultHeroName,
+                    currentZoneId = OpeningAdventureRoom.ROOM_ID,
+                    discoveredZones = listOf(OpeningAdventureRoom.ROOM_ID)
+                )
+                latestSave = neutralPlaceholder
+                _loadState.value = CampaignLoadState.Ready(neutralPlaceholder)
+                startSimulationLoop()
+            }
+            return
+        }
+
         viewModelScope.launch {
             _loadState.value = CampaignLoadState.Loading
             val ensured = repository.ensurePrimarySave(defaultHeroName)
@@ -183,6 +244,206 @@ class GameViewModel(
         }
     }
 
+    // ---- Production Room v2 Adventure & Isolated Training Grounds controls ----
+
+    fun startNewAdventure() {
+        val controller = adventureController ?: return
+        viewModelScope.launch {
+            val result = controller.beginNewAdventureFlow(
+                defaultHeroName = defaultHeroName,
+                startingResume = OpeningAdventureRoom.defaultStartingResume()
+            )
+            if (result is AdventureSessionEventResult.Saved) {
+                enterAdventureFromRecord(result.record.permanentState, result.record.resumeState)
+            } else if (result is AdventureSessionEventResult.Failed) {
+                postStatusMessage(result.reason)
+            } else if (result is AdventureSessionEventResult.Rejected) {
+                postStatusMessage(result.reason)
+            }
+        }
+    }
+
+    fun advanceAdventureOverwriteStep() {
+        adventureController?.advanceOverwriteConfirmation()
+    }
+
+    fun cancelAdventureOverwrite() {
+        adventureController?.cancelOverwriteConfirmation()
+    }
+
+    fun confirmFinalNewAdventureReplacement() {
+        val controller = adventureController ?: return
+        viewModelScope.launch {
+            val result = controller.confirmFinalNewAdventureReplacement(
+                heroName = defaultHeroName,
+                startingResume = OpeningAdventureRoom.defaultStartingResume()
+            )
+            if (result is AdventureSessionEventResult.Saved) {
+                enterAdventureFromRecord(result.record.permanentState, result.record.resumeState)
+            } else if (result is AdventureSessionEventResult.Failed) {
+                postStatusMessage(result.reason)
+            } else if (result is AdventureSessionEventResult.Rejected) {
+                postStatusMessage(result.reason)
+            }
+        }
+    }
+
+    fun continueAdventure() {
+        val controller = adventureController ?: return
+        viewModelScope.launch {
+            val plan = controller.continueAdventure() ?: return@launch
+            enterAdventureFromRecord(plan.permanentState, plan.resumeState)
+        }
+    }
+
+    private fun enterAdventureFromRecord(
+        permanentState: com.example.data.AdventurePermanentState,
+        resumeState: com.example.data.AdventureResumeState
+    ) {
+        trainingEngine = null
+        val freshEngine = GameEngine(
+            initialSave = CampaignSave(
+                id = CampaignRepository.PRIMARY_CAMPAIGN_ID,
+                heroName = permanentState.heroName,
+                currentZoneId = ZoneId.TOWN_HAVEN.name,
+                discoveredZones = listOf(resumeState.roomId)
+            ),
+            zoneRegistry = zoneRegistry,
+            initialDebugTrainingRoomEnabled = false
+        ).apply {
+            setKitingAutoAim(_userSettings.value.kitingAutoAim)
+            enterAdventureRoom(permanentState, resumeState)
+        }
+        engine = freshEngine
+        _activeModal.value = null
+        _appScreenMode.value = AppScreenMode.ADVENTURE
+        resetSimulationTimingBaseline = true
+        _worldFrame.value = freshEngine.snapshot()
+        updateAdventureSafetySnapshot(freshEngine)
+    }
+
+    fun saveAdventureManually() {
+        val controller = adventureController ?: return
+        viewModelScope.launch {
+            val result = controller.saveManually()
+            if (result is AdventureSessionEventResult.RejectedEligibility) {
+                postStatusMessage(result.reason)
+            } else if (result is AdventureSessionEventResult.Failed) {
+                postStatusMessage(result.reason)
+            }
+        }
+    }
+
+    fun retryAdventureSave() {
+        val controller = adventureController ?: return
+        viewModelScope.launch {
+            val result = controller.retryFailedSave()
+            if (result is AdventureSessionEventResult.Failed) {
+                postStatusMessage(result.reason)
+            }
+        }
+    }
+
+    fun requestQuitAdventureToTitle() {
+        val controller = adventureController ?: run {
+            _appScreenMode.value = AppScreenMode.TITLE
+            return
+        }
+        controller.requestQuitToTitle()
+        if (!controller.uiState.value.isInAdventure) {
+            finalizeReturnToTitleFromAdventure()
+        }
+    }
+
+    fun saveAndQuitAdventureToTitle() {
+        val controller = adventureController ?: return
+        viewModelScope.launch {
+            val result = controller.saveAndQuitToTitle()
+            if (result is AdventureSessionEventResult.Saved) {
+                finalizeReturnToTitleFromAdventure()
+            } else if (result is AdventureSessionEventResult.Failed) {
+                postStatusMessage(result.reason)
+            } else if (result is AdventureSessionEventResult.RejectedEligibility) {
+                postStatusMessage(result.reason)
+            }
+        }
+    }
+
+    fun confirmQuitAdventureWithoutSaving() {
+        adventureController?.confirmQuitWithoutSaving()
+        finalizeReturnToTitleFromAdventure()
+    }
+
+    fun cancelAdventureQuitWarning() {
+        adventureController?.cancelQuitWarning()
+    }
+
+    fun confirmExplicitAdventureResume() {
+        adventureController?.confirmExplicitResume()
+        resetSimulationTimingBaseline = true
+    }
+
+    private fun finalizeReturnToTitleFromAdventure() {
+        engine?.setMoveInput(Vec2.Zero)
+        engine = null
+        _activeModal.value = null
+        _appScreenMode.value = AppScreenMode.TITLE
+        _worldFrame.value = null
+        resetSimulationTimingBaseline = true
+        viewModelScope.launch {
+            adventureController?.loadOrRefresh()
+        }
+    }
+
+    fun launchStandaloneTrainingGrounds() {
+        if (!BuildConfig.DEBUG) return
+        // Completely isolated ephemeral GameEngine — never touches AdventureRepository or CampaignRepository.
+        val sandbox = GameEngine(
+            initialSave = CampaignSave(
+                id = "DEBUG_TRAINING_ONLY",
+                heroName = "Trainer",
+                currentZoneId = ZoneId.TOWN_HAVEN.name,
+                discoveredZones = listOf(DebugTrainingRoom.ZONE_ID)
+            ),
+            zoneRegistry = zoneRegistry,
+            initialDebugTrainingRoomEnabled = true
+        ).apply {
+            setKitingAutoAim(_userSettings.value.kitingAutoAim)
+            enterStandaloneTrainingGrounds()
+        }
+        trainingEngine = sandbox
+        _activeModal.value = null
+        _appScreenMode.value = AppScreenMode.TRAINING
+        resetSimulationTimingBaseline = true
+        _worldFrame.value = sandbox.snapshot()
+    }
+
+    fun returnToTitleFromTraining() {
+        trainingEngine?.setMoveInput(Vec2.Zero)
+        trainingEngine = null
+        _activeModal.value = null
+        _appScreenMode.value = AppScreenMode.TITLE
+        _worldFrame.value = null
+        resetSimulationTimingBaseline = true
+    }
+
+    private fun updateAdventureSafetySnapshot(active: GameEngine) {
+        val controller = adventureController ?: return
+        val frame = active.snapshot()
+        controller.updateSafetyContext(
+            com.example.game.adventure.AdventureSafetyContext(
+                enemies = frame.enemies,
+                allowTrainingDummyException = false,
+                isEncounterWaveLocked = false,
+                isAttackCommitted = frame.pendingLiveCastElement != null,
+                isDisplacementUnresolved = frame.isPlayerKnockedBack || frame.playerStaggerRemainingSec > 0f,
+                isEncounterLocked = false,
+                isDefeated = frame.trainingPlayerHp <= 0,
+                isDefeatPending = frame.trainingDefeatResetSec > 0f
+            )
+        )
+    }
+
     private fun startSimulationLoop() {
         if (simulationJob?.isActive == true) return
         simulationJob = viewModelScope.launch {
@@ -201,12 +462,20 @@ class GameViewModel(
                 val dt = (rawIntervalNs / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                 lastNs = now
 
-                val activeEngine = engine
-                if (activeEngine != null && isGameplayForegrounded && _activeModal.value == null) {
+                val currentMode = _appScreenMode.value
+                val activeEng = activeEngine()
+                val adventureFrozen = currentMode == AppScreenMode.ADVENTURE &&
+                    adventureController?.uiState?.value?.isSimulationFrozen == true
+                val shouldSimulate = activeEng != null &&
+                    isGameplayForegrounded &&
+                    !adventureFrozen &&
+                    _activeModal.value == null
+                if (shouldSimulate) {
                     val measureTiming = BuildConfig.DEBUG && frameTimingTracker.isEnabled
                     val tickStartNs = if (measureTiming) System.nanoTime() else 0L
-                    val events = activeEngine.tick(dt)
-                    _worldFrame.value = activeEngine.snapshot()
+                    val events = activeEng.tick(dt)
+                    val snap = activeEng.snapshot()
+                    _worldFrame.value = snap
                     if (measureTiming) {
                         frameTimingTracker.recordFrameDurationNanos(System.nanoTime() - tickStartNs)
                         if (hasActiveIntervalBaseline && !didResetBaseline) {
@@ -214,15 +483,48 @@ class GameViewModel(
                         }
                     }
                     hasActiveIntervalBaseline = true
-                    if (events.isNotEmpty()) {
-                        handleEngineEvents(events)
-                    }
-                    shardFlushTimer += dt
-                    if (shardFlushTimer >= 4.0f && pendingShardsBuffer > 0) {
-                        shardFlushTimer = 0f
-                        flushPendingShards()
+                    if (currentMode == AppScreenMode.ADVENTURE) {
+                        val controller = adventureController
+                        if (controller != null) {
+                            controller.tickPlaytime((dt * 1000f).toLong().coerceAtLeast(1L))
+                            val workingHp = controller.uiState.value.workingPermanentState?.actualHp
+                            if (workingHp != null && workingHp != snap.trainingPlayerHp.toLong()) {
+                                controller.mutateWorkingPermanentState { it.copy(actualHp = snap.trainingPlayerHp.toLong()) }
+                            }
+                            updateAdventureSafetySnapshot(activeEng)
+                        }
+                        events.forEach { event ->
+                            when (event) {
+                                is EngineEvent.SoundTriggered -> soundPlayer?.play(event.sound)
+                                is EngineEvent.PlayerDamaged -> hapticPlayer?.trigger(HapticEffect.PLAYER_DAMAGE)
+                                is EngineEvent.BossDoorLocked -> hapticPlayer?.trigger(HapticEffect.BOSS_DOOR_LOCKED)
+                                else -> Unit
+                            }
+                        }
+                    } else if (currentMode == AppScreenMode.TRAINING) {
+                        events.forEach { event ->
+                            when (event) {
+                                is EngineEvent.SoundTriggered -> soundPlayer?.play(event.sound)
+                                is EngineEvent.PlayerDamaged -> hapticPlayer?.trigger(HapticEffect.PLAYER_DAMAGE)
+                                is EngineEvent.InteractTriggered -> handleInteractNode(event.node)
+                                else -> Unit
+                            }
+                        }
+                    } else {
+                        if (events.isNotEmpty()) {
+                            handleEngineEvents(events)
+                        }
+                        shardFlushTimer += dt
+                        if (shardFlushTimer >= 4.0f && pendingShardsBuffer > 0) {
+                            shardFlushTimer = 0f
+                            flushPendingShards()
+                        }
                     }
                 } else {
+                    if (currentMode == AppScreenMode.ADVENTURE && isGameplayForegrounded && !adventureFrozen) {
+                        // Dialogue and ordinary menus count toward active adventure playtime.
+                        adventureController?.tickPlaytime((dt * 1000f).toLong().coerceAtLeast(1L))
+                    }
                     hasActiveIntervalBaseline = false
                     lastNs = System.nanoTime()
                 }
@@ -320,10 +622,12 @@ class GameViewModel(
     }
 
     private fun persistProgress(updated: CampaignSave) {
+        val writeEpoch = legacySaveEpoch
         latestSave = updated
         _loadState.value = CampaignLoadState.Ready(updated)
         viewModelScope.launch {
             saveMutex.withLock {
+                if (writeEpoch != legacySaveEpoch) return@withLock
                 val snapshotToSave = latestSave ?: updated
                 val result = repository.saveProgress(snapshotToSave)
                 if (result.isFailure) {
@@ -343,56 +647,55 @@ class GameViewModel(
     }
 
     private fun openModal(modal: GameModal) {
-        engine?.setMoveInput(Vec2.Zero)
+        activeEngine()?.setMoveInput(Vec2.Zero)
         _activeModal.value = modal
+        if (_appScreenMode.value == AppScreenMode.ADVENTURE) {
+            adventureController?.setDialogueOrMenuOpen(true)
+        }
     }
 
     fun setMoveInput(input: Vec2) {
-        if (_activeModal.value != null) {
-            engine?.setMoveInput(Vec2.Zero)
+        val active = activeEngine()
+        if (_activeModal.value != null ||
+            (_appScreenMode.value == AppScreenMode.ADVENTURE &&
+                adventureController?.uiState?.value?.isSimulationFrozen == true)
+        ) {
+            active?.setMoveInput(Vec2.Zero)
             return
         }
-        engine?.setMoveInput(input)
+        active?.setMoveInput(input)
     }
 
     fun clearMoveInput() {
-        engine?.setMoveInput(Vec2.Zero)
+        activeEngine()?.setMoveInput(Vec2.Zero)
     }
 
     fun selectElement(element: ElementType) {
-        engine?.selectElement(element)
-        _worldFrame.value = engine?.snapshot()
+        activeEngine()?.selectElement(element)
+        _worldFrame.value = activeEngine()?.snapshot()
     }
 
     fun castSpell(element: ElementType, tier: SpellTier) {
-        engine?.castSpell(element, tier)
-        _worldFrame.value = engine?.snapshot()
+        if (_appScreenMode.value == AppScreenMode.ADVENTURE) return
+        activeEngine()?.castSpell(element, tier)
+        _worldFrame.value = activeEngine()?.snapshot()
     }
 
     fun setDebugTrainingRoomEnabled(enabled: Boolean) {
         debugTrainingRoomEnabled = enabled
-        val activeEngine = engine ?: return
-        if (activeEngine.setDebugTrainingRoomEnabled(enabled)) {
-            _worldFrame.value = activeEngine.snapshot()
+        if (adventureController != null) return
+        val activeEng = engine ?: return
+        if (activeEng.setDebugTrainingRoomEnabled(enabled)) {
+            _worldFrame.value = activeEng.snapshot()
         }
     }
 
     fun triggerLiveAbility(element: ElementType, gesture: CombatKeyGesture): Boolean {
-        val activeEngine = engine ?: return false
-        if (!activeEngine.isLiveNeutralCombatActive()) return false
-        val activated = activeEngine.castLiveAbility(element, gesture)
+        val activeEng = activeEngine() ?: return false
+        if (!activeEng.isLiveNeutralCombatActive()) return false
+        val activated = activeEng.castLiveAbility(element, gesture)
         if (activated) {
-            _worldFrame.value = activeEngine.snapshot()
-        }
-        return activated
-    }
-
-    fun triggerNeutralAbility(ability: NeutralAbility): Boolean {
-        val activeEngine = engine ?: return false
-        if (!activeEngine.isLiveNeutralCombatActive()) return false
-        val activated = activeEngine.castNeutralAbility(ability)
-        if (activated) {
-            _worldFrame.value = activeEngine.snapshot()
+            _worldFrame.value = activeEng.snapshot()
         }
         return activated
     }
@@ -413,8 +716,8 @@ class GameViewModel(
             }
         }
         val nearestId = candidates.minByOrNull { it.second }?.first
-        engine?.revealTappedEntity(nearestId)
-        _worldFrame.value = engine?.snapshot()
+        activeEngine()?.revealTappedEntity(nearestId)
+        _worldFrame.value = activeEngine()?.snapshot()
     }
 
     fun interactWithNearby() {
@@ -480,44 +783,49 @@ class GameViewModel(
     }
 
     fun selectTrainingEncounter(encounter: TrainingEncounter) {
-        val selected = engine?.selectTrainingEncounter(encounter) == true
+        val target = if (_appScreenMode.value == AppScreenMode.TRAINING) trainingEngine else engine
+        val selected = target?.selectTrainingEncounter(encounter) == true
         if (selected) {
-            _worldFrame.value = engine?.snapshot()
+            _worldFrame.value = target.snapshot()
         }
         dismissModal()
     }
 
     fun selectTrainingCharacterLevel(level: Int) {
-        if (engine?.setTrainingCharacterLevelPreset(level) == true) {
-            _worldFrame.value = engine?.snapshot()
+        val target = if (_appScreenMode.value == AppScreenMode.TRAINING) trainingEngine else engine
+        if (target?.setTrainingCharacterLevelPreset(level) == true) {
+            _worldFrame.value = target.snapshot()
         }
     }
 
     fun selectTrainingAbilityPreset(preset: TrainingAbilityPreset) {
-        if (engine?.setTrainingAbilityPreset(preset) == true) {
-            _worldFrame.value = engine?.snapshot()
+        val target = if (_appScreenMode.value == AppScreenMode.TRAINING) trainingEngine else engine
+        if (target?.setTrainingAbilityPreset(preset) == true) {
+            _worldFrame.value = target.snapshot()
         }
     }
 
     fun advanceEarthProgressionToPeon() {
-        if (engine?.advanceEarthProgressionToPeon() == true) {
-            _worldFrame.value = engine?.snapshot()
+        val target = if (_appScreenMode.value == AppScreenMode.TRAINING) trainingEngine else engine
+        if (target?.advanceEarthProgressionToPeon() == true) {
+            _worldFrame.value = target.snapshot()
             dismissModal()
         }
     }
 
     fun spawnEarthProgressionPracticeTarget() {
-        if (engine?.spawnEarthProgressionPracticeTarget() == true) {
-            _worldFrame.value = engine?.snapshot()
+        val target = if (_appScreenMode.value == AppScreenMode.TRAINING) trainingEngine else engine
+        if (target?.spawnEarthProgressionPracticeTarget() == true) {
+            _worldFrame.value = target.snapshot()
             dismissModal()
         }
     }
 
     fun setSyntheticEarthMaceOwned(owned: Boolean) {
         if (!BuildConfig.DEBUG) return
-        val activeEngine = engine ?: return
-        val result = activeEngine.setSyntheticEquipmentOwned(DebugEquipmentCatalog.EARTH_MACE, owned)
-        _worldFrame.value = activeEngine.snapshot()
+        val activeEng = activeEngine() ?: return
+        val result = activeEng.setSyntheticEquipmentOwned(DebugEquipmentCatalog.EARTH_MACE, owned)
+        _worldFrame.value = activeEng.snapshot()
         if (!result.allowed && !result.reason.isNullOrBlank()) {
             postStatusMessage(result.reason)
         }
@@ -525,9 +833,9 @@ class GameViewModel(
 
     fun equipEarthMace() {
         if (!BuildConfig.DEBUG) return
-        val activeEngine = engine ?: return
-        val result = activeEngine.equipItem(DebugEquipmentCatalog.EARTH_MACE_ID)
-        _worldFrame.value = activeEngine.snapshot()
+        val activeEng = activeEngine() ?: return
+        val result = activeEng.equipItem(DebugEquipmentCatalog.EARTH_MACE_ID)
+        _worldFrame.value = activeEng.snapshot()
         if (!result.allowed && !result.reason.isNullOrBlank()) {
             postStatusMessage(result.reason)
         }
@@ -535,21 +843,27 @@ class GameViewModel(
 
     fun unequipWeapon() {
         if (!BuildConfig.DEBUG) return
-        val activeEngine = engine ?: return
-        val result = activeEngine.unequipSlot(EquipmentSlot.WEAPON)
-        _worldFrame.value = activeEngine.snapshot()
+        val activeEng = activeEngine() ?: return
+        val result = activeEng.unequipSlot(EquipmentSlot.WEAPON)
+        _worldFrame.value = activeEng.snapshot()
         if (!result.allowed && !result.reason.isNullOrBlank()) {
             postStatusMessage(result.reason)
         }
     }
 
     fun openMenu(initialTab: MenuTab = MenuTab.COMPASS) {
-        flushPendingShards()
+        if (adventureController != null && _appScreenMode.value == AppScreenMode.TITLE) return
+        if (adventureController == null) {
+            flushPendingShards()
+        }
         openModal(GameModal.Menu(initialTab))
     }
 
     fun dismissModal() {
         _activeModal.value = null
+        if (_appScreenMode.value == AppScreenMode.ADVENTURE) {
+            adventureController?.setDialogueOrMenuOpen(false)
+        }
     }
 
     fun dismissStatusMessage() {
@@ -575,6 +889,7 @@ class GameViewModel(
         val updated = _userSettings.value.copy(kitingAutoAim = enabled)
         _userSettings.value = updated
         engine?.setKitingAutoAim(enabled)
+        trainingEngine?.setKitingAutoAim(enabled)
         settingsStore?.save(updated)
     }
 
@@ -607,7 +922,7 @@ class GameViewModel(
     }
 
     fun debugCharacterProgressionSnapshot(): DebugCharacterProgressionSnapshot? =
-        if (BuildConfig.DEBUG) engine?.debugCharacterProgressionSnapshot() else null
+        if (BuildConfig.DEBUG) activeEngine()?.debugCharacterProgressionSnapshot() else null
 
     fun recordBillingEntitlement(
         supporterPassOwned: Boolean,
@@ -651,6 +966,7 @@ class GameViewModel(
             UpgradeStat.HASTE -> save.copy(aetherShards = save.aetherShards - cost, hasteRank = save.hasteRank + 1L)
             UpgradeStat.POWER -> save.copy(aetherShards = save.aetherShards - cost, powerRank = save.powerRank + 1L)
         }
+        val writeEpoch = legacySaveEpoch
         latestSave = updated
         _loadState.value = CampaignLoadState.Ready(updated)
         engine?.syncFromSave(updated)
@@ -658,7 +974,9 @@ class GameViewModel(
 
         viewModelScope.launch {
             saveMutex.withLock {
-                val result = repository.saveUpgrades(updated)
+                if (writeEpoch != legacySaveEpoch) return@withLock
+                val snapshotToSave = latestSave ?: updated
+                val result = repository.saveUpgrades(snapshotToSave)
                 if (result.isFailure) {
                     postStatusMessage(result.exceptionOrNull()?.localizedMessage ?: "Upgrade save failed.")
                 }
@@ -693,8 +1011,10 @@ class GameViewModel(
     fun fastTravelTo(zoneId: ZoneId) = fastTravelTo(zoneId.name)
 
     fun resetCampaign() {
+        val resetEpoch = ++legacySaveEpoch
         viewModelScope.launch {
             saveMutex.withLock {
+                if (resetEpoch != legacySaveEpoch) return@withLock
                 val result = repository.resetCampaign(defaultHeroName)
                 if (result.isSuccess) {
                     pendingShardsBuffer = 0

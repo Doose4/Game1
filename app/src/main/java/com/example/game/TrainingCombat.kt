@@ -293,13 +293,6 @@ object TrainingCombat {
         else -> error("Unknown debug training enemy: $enemyId")
     }
 
-    fun isTrainingEnemyId(enemyId: String): Boolean =
-        enemyId == COMMON_RAT_ID ||
-            enemyId == NORMAL_WOLF_ID ||
-            enemyId == KNOCKBACK_TRAINER_ID ||
-            enemyId == EARTH_TRAINER_ID ||
-            enemyId == EARTH_PEON_ID
-
     fun createEnemy(
         entityId: Int,
         spec: TrainingEnemySpec,

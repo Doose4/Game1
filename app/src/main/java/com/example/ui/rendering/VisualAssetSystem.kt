@@ -63,13 +63,6 @@ data class WorldBounds(
             left <= other.right &&
             bottom >= other.top &&
             top <= other.bottom
-
-    fun expandedBy(paddingX: Float, paddingY: Float = paddingX): WorldBounds = WorldBounds(
-        left = left - paddingX,
-        top = top - paddingY,
-        right = right + paddingX,
-        bottom = bottom + paddingY
-    )
 }
 
 /**
@@ -120,18 +113,6 @@ data class SpritePlacement(
 ) {
     val spriteScale: Float get() = scaleX
     val isUniformScale: Boolean get() = abs(scaleX - scaleY) < 0.0001f
-
-    fun toBounds(
-        paddingLeft: Float = 0f,
-        paddingTop: Float = 0f,
-        paddingRight: Float = 0f,
-        paddingBottom: Float = 0f
-    ): WorldBounds = WorldBounds(
-        left = drawLeft - paddingLeft,
-        top = drawTop - paddingTop,
-        right = drawLeft + drawWidth + paddingRight,
-        bottom = drawTop + drawHeight + paddingBottom
-    )
 }
 
 fun computeSpritePlacement(

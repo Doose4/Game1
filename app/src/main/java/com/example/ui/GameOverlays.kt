@@ -134,7 +134,8 @@ fun GameModalOverlay(
     debugCharacterPresentationMode: CharacterPresentationMode = CharacterPresentationMode.GEOMETRIC,
     debugHoodAppearance: HoodAppearance = HoodAppearance.HOOD_DOWN,
     onSelectDebugCharacterPresentationMode: (CharacterPresentationMode) -> Unit = {},
-    onSelectDebugHoodAppearance: (HoodAppearance) -> Unit = {}
+    onSelectDebugHoodAppearance: (HoodAppearance) -> Unit = {},
+    onOpenDebugAdventureProof: () -> Unit = {}
 ) {
     if (modal == GameModal.TrainingEncounterSelector && !BuildConfig.DEBUG) return
 
@@ -181,7 +182,8 @@ fun GameModalOverlay(
                 frameTimingSnapshot = frameTimingSnapshot,
                 visualCacheStats = visualCacheStats,
                 onSetFrameTimingEnabled = onSetFrameTimingEnabled,
-                onResetFrameTiming = onResetFrameTiming
+                onResetFrameTiming = onResetFrameTiming,
+                onOpenDebugAdventureProof = onOpenDebugAdventureProof
             )
 
             GameModal.EpilogueVictory -> EpilogueVictoryCard(
@@ -312,7 +314,8 @@ private fun GameMenuCard(
     frameTimingSnapshot: FrameTimingSnapshot = FrameTimingSnapshot(),
     visualCacheStats: VisualCacheStats = VisualCacheStats(),
     onSetFrameTimingEnabled: (Boolean) -> Unit = {},
-    onResetFrameTiming: () -> Unit = {}
+    onResetFrameTiming: () -> Unit = {},
+    onOpenDebugAdventureProof: () -> Unit = {}
 ) {
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     var selectedElement by remember { mutableStateOf(ElementType.AIR) }
@@ -610,168 +613,14 @@ private fun GameMenuCard(
 
                 MenuTab.SETTINGS -> {
                     item {
-                        Surface(
-                            shape = CutCornerShape(8.dp),
-                            color = ObsidianVoid,
-                            border = BorderStroke(1.dp, SlateBorder)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("Sound Effects Volume", style = titleStyle, color = ParchmentInk)
-                                    Text(
-                                        text = "${(userSettings.sfxVolume * 100f).roundToInt()}%",
-                                        style = labelStyle,
-                                        color = BurnishedGold
-                                    )
-                                }
-                                Slider(
-                                    value = userSettings.sfxVolume,
-                                    onValueChange = onUpdateSfxVolume,
-                                    valueRange = 0f..1f,
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = BurnishedGold,
-                                        activeTrackColor = BurnishedGold,
-                                        inactiveTrackColor = SlateBorder
-                                    ),
-                                    modifier = Modifier.testTag("sfx_volume_slider")
-                                )
-                            }
-                        }
-                    }
-
-                    item {
-                        Surface(
-                            shape = CutCornerShape(8.dp),
-                            color = ObsidianVoid,
-                            border = BorderStroke(1.dp, SlateBorder)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text("HUD & Dialogue Text Size", style = titleStyle, color = ParchmentInk)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    HudTextScale.entries.forEach { option ->
-                                        val selected = option == userSettings.textScale
-                                        OutlinedButton(
-                                            onClick = { onUpdateTextScale(option) },
-                                            shape = CutCornerShape(6.dp),
-                                            border = BorderStroke(1.5.dp, if (selected) BurnishedGold else SlateBorder),
-                                            colors = ButtonDefaults.outlinedButtonColors(
-                                                containerColor = if (selected) BurnishedGold.copy(alpha = 0.2f) else Color.Transparent,
-                                                contentColor = if (selected) BurnishedGold else ParchmentInk
-                                            ),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(48.dp)
-                                                .testTag("text_scale_${option.name.lowercase()}")
-                                        ) {
-                                            Text(option.label, style = labelStyle)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    item {
-                        Surface(
-                            shape = CutCornerShape(8.dp),
-                            color = ObsidianVoid,
-                            border = BorderStroke(1.dp, SlateBorder)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(end = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Text("Auto-Aim While Moving", style = titleStyle, color = ParchmentInk)
-                                    Text(
-                                        text = "Target the nearest foe in range even when backing away. Turn off to aim strictly where you move.",
-                                        style = bodyStyle,
-                                        color = MutedSteel
-                                    )
-                                }
-                                Switch(
-                                    checked = userSettings.kitingAutoAim,
-                                    onCheckedChange = onUpdateKitingAutoAim,
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = ObsidianVoid,
-                                        checkedTrackColor = BurnishedGold,
-                                        uncheckedThumbColor = MutedSteel,
-                                        uncheckedTrackColor = ObsidianElevated,
-                                        uncheckedBorderColor = SlateBorder
-                                    ),
-                                    modifier = Modifier.testTag("kiting_auto_aim_switch")
-                                )
-                            }
-                        }
-                    }
-
-                    item {
-                        Surface(
-                            shape = CutCornerShape(8.dp),
-                            color = ObsidianVoid,
-                            border = BorderStroke(1.dp, SlateBorder)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(end = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Text(
-                                        text = "Vibration Feedback",
-                                        style = titleStyle,
-                                        color = ParchmentInk,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "Haptic pulse when taking HP damage or when an encounter door locks. Follows device haptic settings.",
-                                        style = bodyStyle,
-                                        color = MutedSteel
-                                    )
-                                }
-                                Switch(
-                                    checked = userSettings.vibrationEnabled,
-                                    onCheckedChange = onUpdateVibrationEnabled,
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = ObsidianVoid,
-                                        checkedTrackColor = BurnishedGold,
-                                        uncheckedThumbColor = MutedSteel,
-                                        uncheckedTrackColor = ObsidianElevated,
-                                        uncheckedBorderColor = SlateBorder
-                                    ),
-                                    modifier = Modifier.testTag("vibration_switch")
-                                )
-                            }
-                        }
+                        SettingsControlsContent(
+                            userSettings = userSettings,
+                            textScaleFactor = scale,
+                            onUpdateSfxVolume = onUpdateSfxVolume,
+                            onUpdateTextScale = onUpdateTextScale,
+                            onUpdateKitingAutoAim = onUpdateKitingAutoAim,
+                            onUpdateVibrationEnabled = onUpdateVibrationEnabled
+                        )
                     }
 
                     if (BuildConfig.DEBUG) {
@@ -799,6 +648,13 @@ private fun GameMenuCard(
                                 selectedPreset = selectedCombatPadPreset,
                                 textScaleFactor = scale,
                                 onSelectPreset = onSelectCombatPadPreset
+                            )
+                        }
+
+                        item {
+                            DebugAdventureProofCard(
+                                textScaleFactor = scale,
+                                onOpenProof = onOpenDebugAdventureProof
                             )
                         }
                     }
@@ -858,7 +714,180 @@ private fun SigilBadge(
 }
 
 @Composable
-private fun SupportBillingCard(
+internal fun SettingsControlsContent(
+    userSettings: UserSettings,
+    textScaleFactor: Float,
+    onUpdateSfxVolume: (Float) -> Unit,
+    onUpdateTextScale: (HudTextScale) -> Unit,
+    onUpdateKitingAutoAim: (Boolean) -> Unit,
+    onUpdateVibrationEnabled: (Boolean) -> Unit
+) {
+    val titleStyle = MaterialTheme.typography.titleMedium.copy(fontSize = (16f * textScaleFactor).sp)
+    val bodyStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = (13.5f * textScaleFactor).sp)
+    val labelStyle = MaterialTheme.typography.labelLarge.copy(fontSize = (13f * textScaleFactor).sp)
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Surface(
+            shape = CutCornerShape(8.dp),
+            color = ObsidianVoid,
+            border = BorderStroke(1.dp, SlateBorder)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Sound Effects Volume", style = titleStyle, color = ParchmentInk)
+                    Text(
+                        text = "${(userSettings.sfxVolume * 100f).roundToInt()}%",
+                        style = labelStyle,
+                        color = BurnishedGold
+                    )
+                }
+                Slider(
+                    value = userSettings.sfxVolume,
+                    onValueChange = onUpdateSfxVolume,
+                    valueRange = 0f..1f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = BurnishedGold,
+                        activeTrackColor = BurnishedGold,
+                        inactiveTrackColor = SlateBorder
+                    ),
+                    modifier = Modifier.testTag("sfx_volume_slider")
+                )
+            }
+        }
+
+        Surface(
+            shape = CutCornerShape(8.dp),
+            color = ObsidianVoid,
+            border = BorderStroke(1.dp, SlateBorder)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("HUD & Dialogue Text Size", style = titleStyle, color = ParchmentInk)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HudTextScale.entries.forEach { option ->
+                        val selected = option == userSettings.textScale
+                        OutlinedButton(
+                            onClick = { onUpdateTextScale(option) },
+                            shape = CutCornerShape(6.dp),
+                            border = BorderStroke(1.5.dp, if (selected) BurnishedGold else SlateBorder),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (selected) BurnishedGold.copy(alpha = 0.2f) else Color.Transparent,
+                                contentColor = if (selected) BurnishedGold else ParchmentInk
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("text_scale_${option.name.lowercase()}")
+                        ) {
+                            Text(option.label, style = labelStyle)
+                        }
+                    }
+                }
+            }
+        }
+
+        Surface(
+            shape = CutCornerShape(8.dp),
+            color = ObsidianVoid,
+            border = BorderStroke(1.dp, SlateBorder)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text("Auto-Aim While Moving", style = titleStyle, color = ParchmentInk)
+                    Text(
+                        text = "Target the nearest foe in range even when backing away. Turn off to aim strictly where you move.",
+                        style = bodyStyle,
+                        color = MutedSteel
+                    )
+                }
+                Switch(
+                    checked = userSettings.kitingAutoAim,
+                    onCheckedChange = onUpdateKitingAutoAim,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = ObsidianVoid,
+                        checkedTrackColor = BurnishedGold,
+                        uncheckedThumbColor = MutedSteel,
+                        uncheckedTrackColor = ObsidianElevated,
+                        uncheckedBorderColor = SlateBorder
+                    ),
+                    modifier = Modifier.testTag("kiting_auto_aim_switch")
+                )
+            }
+        }
+
+        Surface(
+            shape = CutCornerShape(8.dp),
+            color = ObsidianVoid,
+            border = BorderStroke(1.dp, SlateBorder)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = "Vibration Feedback",
+                        style = titleStyle,
+                        color = ParchmentInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Haptic pulse when taking HP damage or when an encounter door locks. Follows device haptic settings.",
+                        style = bodyStyle,
+                        color = MutedSteel
+                    )
+                }
+                Switch(
+                    checked = userSettings.vibrationEnabled,
+                    onCheckedChange = onUpdateVibrationEnabled,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = ObsidianVoid,
+                        checkedTrackColor = BurnishedGold,
+                        uncheckedThumbColor = MutedSteel,
+                        uncheckedTrackColor = ObsidianElevated,
+                        uncheckedBorderColor = SlateBorder
+                    ),
+                    modifier = Modifier.testTag("vibration_switch")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SupportBillingCard(
     billingState: BillingUiState,
     textScaleFactor: Float,
     onLaunchBillingPurchase: (String) -> Unit,

@@ -12,6 +12,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "campaigns")
@@ -67,6 +69,16 @@ data class CampaignEntity(
     }
 }
 
+@Entity(tableName = "adventures")
+data class AdventureEntity(
+    @PrimaryKey val adventureId: String = AdventureRepository.PRIMARY_ADVENTURE_ID,
+    val saveRevision: Long,
+    val payloadFormatVersion: Int,
+    val permanentStateJson: String,
+    val resumeStateJson: String,
+    val updatedAtMs: Long
+)
+
 class CampaignTypeConverters {
     @TypeConverter
     fun fromStringList(list: List<String>): String =
@@ -89,16 +101,74 @@ interface CampaignDao {
     suspend fun upsertCampaign(entity: CampaignEntity)
 }
 
+@Dao
+interface AdventureDao {
+    @Query("SELECT * FROM adventures WHERE adventureId = :adventureId LIMIT 1")
+    fun observeAdventure(adventureId: String): Flow<AdventureEntity?>
+
+    @Query("SELECT * FROM adventures WHERE adventureId = :adventureId LIMIT 1")
+    suspend fun getAdventure(adventureId: String): AdventureEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertAdventure(entity: AdventureEntity): Long
+
+    @Query(
+        """
+        UPDATE adventures
+        SET saveRevision = :newRevision,
+            payloadFormatVersion = :payloadFormatVersion,
+            permanentStateJson = :permanentStateJson,
+            resumeStateJson = :resumeStateJson,
+            updatedAtMs = :updatedAtMs
+        WHERE adventureId = :adventureId AND saveRevision = :expectedRevision
+        """
+    )
+    suspend fun compareAndSwapAdventure(
+        adventureId: String,
+        expectedRevision: Long,
+        newRevision: Long,
+        payloadFormatVersion: Int,
+        permanentStateJson: String,
+        resumeStateJson: String,
+        updatedAtMs: Long
+    ): Int
+}
+
 @Database(
-    entities = [CampaignEntity::class],
-    version = 1,
-    exportSchema = false
+    entities = [CampaignEntity::class, AdventureEntity::class],
+    version = 2,
+    exportSchema = true
 )
 @TypeConverters(CampaignTypeConverters::class)
 abstract class VeiledCompassDatabase : RoomDatabase() {
     abstract fun campaignDao(): CampaignDao
+    abstract fun adventureDao(): AdventureDao
 
     companion object {
+        const val DATABASE_NAME: String = "veiled_compass.db"
+
+        /**
+         * Non-destructive v1 -> v2 migration adding the independent `adventures` table.
+         * Leaves the legacy `campaigns` table, its records, and SharedPreferences untouched.
+         */
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `adventures` (
+                        `adventureId` TEXT NOT NULL,
+                        `saveRevision` INTEGER NOT NULL,
+                        `payloadFormatVersion` INTEGER NOT NULL,
+                        `permanentStateJson` TEXT NOT NULL,
+                        `resumeStateJson` TEXT NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`adventureId`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var instance: VeiledCompassDatabase? = null
 
@@ -107,8 +177,11 @@ abstract class VeiledCompassDatabase : RoomDatabase() {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     VeiledCompassDatabase::class.java,
-                    "veiled_compass.db"
-                ).build().also { instance = it }
+                    DATABASE_NAME
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { instance = it }
             }
         }
     }

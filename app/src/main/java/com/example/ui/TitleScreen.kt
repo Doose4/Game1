@@ -21,6 +21,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -41,9 +42,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.R
-import com.example.data.CampaignSave
-import com.example.game.ElementType
 import com.example.ui.theme.AirYellow
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.EarthGreen
@@ -63,26 +63,19 @@ private val EarthStampInk = Color(0xFF15803D)
 
 @Composable
 fun TitleScreen(
-    save: CampaignSave,
+    hasExistingAdventure: Boolean,
     textScaleFactor: Float = 1.0f,
-    onStartGame: () -> Unit,
-    onResetCampaign: () -> Unit,
+    onContinue: () -> Unit,
+    onNewAdventure: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenDeveloperTools: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val unlocked = save.unlockedSigils.mapNotNull { name ->
-        ElementType.entries.firstOrNull { it.name == name }
-    }.toSet()
-
-    val hasAir = ElementType.AIR in unlocked
-    val hasWater = ElementType.WATER in unlocked
-    val hasFire = ElementType.FIRE in unlocked
-    val hasEarth = ElementType.EARTH in unlocked
-    val allStamped = hasAir && hasWater && hasFire && hasEarth
-
-    val hasProgress = save.aetherShards > 0L ||
-        save.unlockedSigils.isNotEmpty() ||
-        save.defeatedBosses.isNotEmpty() ||
-        save.discoveredZones.size > 1
+    val hasAir = false
+    val hasWater = false
+    val hasFire = false
+    val hasEarth = false
+    val allStamped = false
 
     Box(
         modifier = modifier
@@ -93,7 +86,6 @@ fun TitleScreen(
             val w = size.width
             val h = size.height
 
-            // 1. Progressive cardinal watercolor washes bleeding inward as each Sigil is claimed
             drawProgressiveWatercolorEdges(
                 w = w,
                 h = h,
@@ -103,8 +95,7 @@ fun TitleScreen(
                 hasEarth = hasEarth
             )
 
-            // 2. Four-color line-art stamp castle ("stencilograph"): separated plates stamp into alignment
-            val center = Offset(w * 0.50f, h * 0.47f)
+            val center = Offset(w * 0.50f, h * 0.45f)
             val s = (minOf(w, h) / 420f).coerceIn(0.84f, 1.42f)
             drawStampedCastleGraph(
                 center = center,
@@ -169,48 +160,62 @@ fun TitleScreen(
                     .fillMaxWidth()
                     .padding(bottom = 12.dp)
             ) {
-                Button(
-                    onClick = onStartGame,
-                    shape = CutCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = InkCharcoal,
-                        contentColor = PaperWhite
-                    ),
+                Surface(
+                    shape = CutCornerShape(12.dp),
+                    color = InkCharcoal.copy(alpha = 0.94f),
                     border = BorderStroke(1.5.dp, BurnishedGold),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .testTag("start_game_button")
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = if (hasProgress) "Continue Journey" else "Enter Realm",
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontSize = (15f * textScaleFactor).sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    )
-                }
-
-                if (hasProgress) {
-                    OutlinedButton(
-                        onClick = onResetCampaign,
-                        shape = CutCornerShape(10.dp),
-                        border = BorderStroke(1.dp, InkCharcoal.copy(alpha = 0.35f)),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = PaperWhite.copy(alpha = 0.78f),
-                            contentColor = InkCharcoal
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("title_reset_button")
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = "New Journey",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontSize = (14f * textScaleFactor).sp
-                            )
+                        AdventureTitleActions(
+                            hasExistingAdventure = hasExistingAdventure,
+                            onContinue = onContinue,
+                            onNewAdventure = onNewAdventure,
+                            textScaleFactor = textScaleFactor
                         )
+                        OutlinedButton(
+                            onClick = onOpenSettings,
+                            shape = CutCornerShape(10.dp),
+                            border = BorderStroke(1.dp, PaperWhite.copy(alpha = 0.35f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = PaperWhite
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("title_settings_button")
+                        ) {
+                            Text(
+                                text = "Settings",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontSize = (14f * textScaleFactor).sp
+                                )
+                            )
+                        }
+                        if (BuildConfig.DEBUG && onOpenDeveloperTools != null) {
+                            OutlinedButton(
+                                onClick = onOpenDeveloperTools,
+                                shape = CutCornerShape(10.dp),
+                                border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.7f)),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = BurnishedGold
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("title_developer_tools_button")
+                            ) {
+                                Text(
+                                    text = "Developer Tools",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontSize = (14f * textScaleFactor).sp
+                                    )
+                                )
+                            }
+                        }
                     }
                 }
             }

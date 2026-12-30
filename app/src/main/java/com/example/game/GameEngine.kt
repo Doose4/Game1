@@ -1,5 +1,7 @@
 package com.example.game
 
+import com.example.data.AdventurePermanentState
+import com.example.data.AdventureResumeState
 import com.example.data.CampaignSave
 import com.example.game.combat.CombatDamageCalculator
 import com.example.game.combat.CombatDamageDirection
@@ -169,6 +171,11 @@ class GameEngine @JvmOverloads constructor(
     neutralDamageRandomSource: DamageRandomSource? = null
 ) {
     private var debugTrainingRoomEnabled: Boolean = initialDebugTrainingRoomEnabled
+    private var adventureRoomActive: Boolean = false
+    private var adventurePermanentStats: PermanentCharacterStats? = null
+    private var adventureNeutralLevel: Int = NeutralAbilitySpecs.BASELINE_ELEMENT_LEVEL
+    private var adventureDefenseTrainingRanks: Long = 0L
+    private var adventureCharacterXpProgress: Float = 0f
     private var zone: ZoneDefinition = resolveRuntimeZone(
         zoneRegistry.get(zoneRegistry.parseOrDefault(initialSave.currentZoneId))
     )
@@ -306,11 +313,17 @@ class GameEngine @JvmOverloads constructor(
         showBanner("Hearth warmth restores your vitality.", 2.2f)
     }
 
-    fun isLiveNeutralCombatActive(): Boolean =
+    fun isTrainingRoomActive(): Boolean =
         debugTrainingRoomEnabled && zone.id == DebugTrainingRoom.ZONE_ID
 
+    fun isAdventureRoomActive(): Boolean =
+        adventureRoomActive && zone.id == OpeningAdventureRoom.ROOM_ID
+
+    fun isLiveNeutralCombatActive(): Boolean =
+        isAdventureRoomActive() || isTrainingRoomActive()
+
     fun isTrainingRoomExitLocked(): Boolean =
-        isLiveNeutralCombatActive() && enemies.any {
+        isTrainingRoomActive() && enemies.any {
             it.hp > 0 && (
                 it.enemyId == TrainingCombat.EARTH_TRAINER_ID ||
                     it.enemyId == TrainingCombat.EARTH_PEON_ID
@@ -320,8 +333,70 @@ class GameEngine @JvmOverloads constructor(
     fun getEnemyAttackStateForTest(enemyId: Int): EnemyAttackRuntimeState? =
         enemyAttackStates[enemyId]
 
+    /**
+     * Loads the production opening room (13.1.01) directly from persisted adventure state.
+     * Restores exact `actualHp` without auto-healing, clears all transient combat state,
+     * and enables live Neutral Strike, Slingshot, and Composure outside DEBUG_TRAINING.
+     */
+    fun enterAdventureRoom(
+        permanentState: AdventurePermanentState,
+        resumeState: AdventureResumeState
+    ) {
+        clearTrainingCombatState()
+        adventureRoomActive = true
+        debugTrainingRoomEnabled = false
+        val charLevel = com.example.game.progression.ExperienceCurve.levelForXpUnits(permanentState.characterXpUnits)
+        val trainingRanks = permanentState.training.toDomain().toCharacterTrainingRanks()
+        val stats = CharacterStatsCalculator.calculate(
+            characterLevel = charLevel,
+            trainingRanks = trainingRanks
+        )
+        adventurePermanentStats = stats
+        adventureNeutralLevel = permanentState.elements
+            .firstOrNull { it.element == ElementType.NEUTRAL && it.acquired }
+            ?.let { com.example.game.progression.ExperienceCurve.levelForXpUnits(it.xpUnits) }
+            ?: NeutralAbilitySpecs.BASELINE_ELEMENT_LEVEL
+        adventureDefenseTrainingRanks = trainingRanks.defenseRanks
+        adventureCharacterXpProgress = permanentState.characterTrack().progressRatio.toFloat().coerceIn(0f, 1f)
+
+        val roomDef = OpeningAdventureRoom.createDefinition()
+        loadZoneInternal(roomDef, roomDef.defaultSpawn, initialFacing = OpeningAdventureRoom.INITIAL_FACING)
+        liveCombatLoadout = permanentState.combatLoadout
+        equipmentLoadout = permanentState.equipmentLoadout
+        val maxHp = stats.maxHpWhole.toInt().coerceAtLeast(1)
+        val actualHp = permanentState.actualHp.toInt().coerceIn(0, maxHp)
+        trainingPlayerMaxHp = maxHp
+        trainingPlayerHp = actualHp
+        playerMaxHp = maxHp
+        playerHp = actualHp
+        selectedElement = ElementType.NEUTRAL
+        showBanner("${OpeningAdventureRoom.TITLE} (${resumeState.roomId})", 2.4f)
+    }
+
+    /**
+     * Enters Training Grounds directly without going through Havenreach Square or any save.
+     * Intended strictly for the isolated BuildConfig.DEBUG Training Grounds session.
+     */
+    fun enterStandaloneTrainingGrounds() {
+        adventureRoomActive = false
+        adventurePermanentStats = null
+        adventureNeutralLevel = NeutralAbilitySpecs.BASELINE_ELEMENT_LEVEL
+        adventureDefenseTrainingRanks = 0L
+        adventureCharacterXpProgress = 0f
+        debugTrainingRoomEnabled = true
+        val trainingZone = DebugTrainingRoom.createDefinition()
+        loadZoneInternal(
+            trainingZone,
+            DebugTrainingRoom.DEFAULT_SPAWN,
+            initialFacing = DebugTrainingRoom.INITIAL_FACING
+        )
+        selectedElement = ElementType.NEUTRAL
+    }
+
     fun currentNeutralCombatStats(): PermanentCharacterStats {
-        val baseStats = when (activeTrainingEncounter) {
+        val baseStats = if (isAdventureRoomActive()) {
+            adventurePermanentStats ?: CharacterStatsCalculator.calculate(characterLevel = 0)
+        } else when (activeTrainingEncounter) {
             TrainingEncounter.OPENING_SEQUENCE ->
                 trainingProgression?.permanentStats ?: baseOpeningNeutralStats
             TrainingEncounter.EARTH_PROGRESSION ->
@@ -357,7 +432,9 @@ class GameEngine @JvmOverloads constructor(
         else -> trainingAbilityPreset
     }
 
-    fun liveCombatLoadout(): CombatLoadout = when (activeTrainingEncounter) {
+    fun liveCombatLoadout(): CombatLoadout = if (isAdventureRoomActive()) {
+        liveCombatLoadout
+    } else when (activeTrainingEncounter) {
         TrainingEncounter.OPENING_SEQUENCE -> CombatLoadout.initial()
         TrainingEncounter.EARTH_PROGRESSION -> earthProgression?.loadout ?: CombatLoadout.initial()
         else -> liveCombatLoadout
@@ -371,30 +448,20 @@ class GameEngine @JvmOverloads constructor(
         stoneguardState.trainerMoveMultiplierOverride = overrideFactor
     }
 
-    fun stoneguardKnockbackMultiplier(): Float = stoneguardState.knockbackMultiplier()
-
-    fun getKnockbackConfig(): KnockbackConfig = knockbackConfig
-
-    fun setKnockbackConfig(config: KnockbackConfig) {
-        knockbackConfig = config
-    }
-
     private fun activeWeaponForCurrentMode(): EquipmentItem? {
         if (!isLiveNeutralCombatActive()) return null
-        if (activeTrainingEncounter == TrainingEncounter.OPENING_SEQUENCE) return null
+        if (!isAdventureRoomActive() && activeTrainingEncounter == TrainingEncounter.OPENING_SEQUENCE) return null
         return equipmentLoadout.equippedWeapon()
     }
 
     fun equipmentLoadoutSnapshot(): EquipmentLoadout = equipmentLoadout
 
     fun evaluateEquipmentChangePermission(
-        allowTrainingDummyException: Boolean = isLiveNeutralCombatActive()
+        allowTrainingDummyException: Boolean = isTrainingRoomActive()
     ): EquipmentChangePermission {
-        val dummyAllowed = allowTrainingDummyException &&
-            debugTrainingRoomEnabled &&
-            zone.id == DebugTrainingRoom.ZONE_ID
+        val dummyAllowed = allowTrainingDummyException && isTrainingRoomActive()
         val session = trainingProgression
-        val isWaveLocked = isLiveNeutralCombatActive() &&
+        val isWaveLocked = isTrainingRoomActive() &&
             session != null &&
             (session.interWaveTimerSec > 0f || !trainingEncounterComplete)
         return EquipmentPermissionEvaluator.evaluate(
@@ -408,7 +475,7 @@ class GameEngine @JvmOverloads constructor(
     }
 
     fun setSyntheticEquipmentOwned(item: EquipmentItem, owned: Boolean): EquipmentChangePermission {
-        if (!debugTrainingRoomEnabled) {
+        if (!debugTrainingRoomEnabled || isAdventureRoomActive()) {
             return EquipmentChangePermission(false, "Debug equipment is disabled.")
         }
         if (!owned && equipmentLoadout.isEquipped(item.id)) {
@@ -558,10 +625,28 @@ class GameEngine @JvmOverloads constructor(
         return events
     }
 
-    internal fun moveInputForTest(): Vec2 = moveInput
-
     internal fun pendingLiveCastAttackingElementLevelForTest(): Int? =
         pendingLiveCast?.attackingElementLevel
+
+    internal fun applyEnemyKnockbackForTest(
+        enemyId: Int,
+        direction: Vec2,
+        totalDistance: Float,
+        sourceElement: ElementType?,
+        wallImpactDamage: Int = knockbackConfig.wallImpactDamageHp
+    ) {
+        enemyKnockbacks[enemyId] = ActiveKnockback(
+            direction = direction.normalized(),
+            totalDistance = totalDistance,
+            durationSec = knockbackConfig.durationSec,
+            wallImpactDamage = wallImpactDamage,
+            wallImpactStaggerSec = knockbackConfig.wallImpactStaggerSec,
+            sourceElement = sourceElement
+        )
+    }
+
+    internal fun trainingDamageLedgerForTest(enemyId: Int): com.example.game.progression.EnemyDamageLedger? =
+        trainingProgression?.ledgerFor(enemyId)
 
     /**
      * Cleanly cancels an active windup cast without applying unreleased damage,
@@ -950,14 +1035,19 @@ class GameEngine @JvmOverloads constructor(
     }
 
     private fun resolveLiveAttackingElementLevel(element: ElementType): Int = when (element) {
-        ElementType.NEUTRAL -> trainingProgression?.neutralTrack?.level
-            ?: NeutralAbilitySpecs.BASELINE_ELEMENT_LEVEL
+        ElementType.NEUTRAL -> if (isAdventureRoomActive()) {
+            adventureNeutralLevel
+        } else {
+            trainingProgression?.neutralTrack?.level ?: NeutralAbilitySpecs.BASELINE_ELEMENT_LEVEL
+        }
         ElementType.EARTH -> earthProgression?.earthTrack?.level
             ?: EarthAbilitySpecs.EARTH_TEST_ELEMENT_LEVEL
         else -> NeutralAbilitySpecs.BASELINE_ELEMENT_LEVEL
     }
 
-    private fun currentEarnedDefenseTrainingRanks(): Long = when (activeTrainingEncounter) {
+    private fun currentEarnedDefenseTrainingRanks(): Long = if (isAdventureRoomActive()) {
+        adventureDefenseTrainingRanks
+    } else when (activeTrainingEncounter) {
         TrainingEncounter.OPENING_SEQUENCE ->
             trainingProgression?.training?.toCharacterTrainingRanks()?.defenseRanks ?: 0L
         TrainingEncounter.EARTH_PROGRESSION ->
@@ -975,7 +1065,7 @@ class GameEngine @JvmOverloads constructor(
     }
 
     fun selectTrainingEncounter(encounter: TrainingEncounter): Boolean {
-        if (!isLiveNeutralCombatActive()) return false
+        if (!isTrainingRoomActive()) return false
         activeTrainingEncounter = encounter
         val banner = when (encounter) {
             TrainingEncounter.OPENING_SEQUENCE -> TrainingProgressionSession.OPENING_WAVES.first().label
@@ -2601,7 +2691,13 @@ class GameEngine @JvmOverloads constructor(
             EnemyKnockbackResolution.Completed -> enemyKnockbacks.remove(enemy.id)
             is EnemyKnockbackResolution.WallImpact -> {
                 enemyKnockbacks.remove(enemy.id)
-                val newHp = max(0, enemy.hp - resolution.damage)
+                val hpBefore = enemy.hp
+                val newHp = max(0, hpBefore - resolution.damage)
+                if (activeKb.sourceElement != null) {
+                    trainingProgression?.recordDamage(enemy.id, activeKb.sourceElement, hpBefore, newHp)
+                } else {
+                    trainingProgression?.recordUnattributedDamage(enemy.id, hpBefore, newHp)
+                }
                 enemy = enemy.copy(
                     hp = newHp,
                     staggerTimer = max(enemy.staggerTimer, resolution.staggerSec)
@@ -3193,9 +3289,7 @@ class GameEngine @JvmOverloads constructor(
         val newHpLong = max(0L, hpBefore.toLong() - actualHpDamage)
         val newHp = newHpLong.toInt()
         var updated = enemy.copy(hp = newHp)
-        if (attackElement == ElementType.NEUTRAL) {
-            trainingProgression?.recordDamage(enemy.id, ElementType.NEUTRAL, hpBefore, newHp)
-        }
+        trainingProgression?.recordDamage(enemy.id, attackElement, hpBefore, newHp)
 
         // Trigger Earth Trainer uncontrolled Stoneguard once when dropping to <= 60% HP.
         if (multiConfig != null && multiState != null &&
@@ -3242,7 +3336,8 @@ class GameEngine @JvmOverloads constructor(
                     totalDistance = effectiveKb,
                     durationSec = knockbackConfig.durationSec,
                     wallImpactDamage = knockbackConfig.wallImpactDamageHp,
-                    wallImpactStaggerSec = knockbackConfig.wallImpactStaggerSec
+                    wallImpactStaggerSec = knockbackConfig.wallImpactStaggerSec,
+                    sourceElement = attackElement
                 )
             }
             val wasCharging = multiState?.chargeActive == true
@@ -3580,15 +3675,19 @@ class GameEngine @JvmOverloads constructor(
         val livingEnemies = enemies.filter { it.hp > 0 }
         val activeEnemyGuard = livingEnemies
             .firstNotNullOfOrNull { enemyAttackStates[it.id]?.stoneguard?.takeIf { sg -> sg.isActive } }
-        val effectiveElements = if (activeTrainingEncounter == TrainingEncounter.EARTH_PROGRESSION) {
-            earthProgression?.liveElements ?: setOf(ElementType.NEUTRAL)
-        } else {
-            effectiveTrainingAbilityPreset().liveElements()
+        val effectiveElements = when {
+            isAdventureRoomActive() -> liveCombatLoadout.equippedBySlot.values
+                .toSet()
+                .ifEmpty { setOf(ElementType.NEUTRAL) }
+            activeTrainingEncounter == TrainingEncounter.EARTH_PROGRESSION ->
+                earthProgression?.liveElements ?: setOf(ElementType.NEUTRAL)
+            else -> effectiveTrainingAbilityPreset().liveElements()
         }
-        val effectiveEarthAbilities = if (activeTrainingEncounter == TrainingEncounter.EARTH_PROGRESSION) {
-            earthProgression?.unlockedEarthAbilities ?: emptySet()
-        } else {
-            effectiveTrainingAbilityPreset().unlockedEarthAbilities()
+        val effectiveEarthAbilities = when {
+            isAdventureRoomActive() -> emptySet()
+            activeTrainingEncounter == TrainingEncounter.EARTH_PROGRESSION ->
+                earthProgression?.unlockedEarthAbilities ?: emptySet()
+            else -> effectiveTrainingAbilityPreset().unlockedEarthAbilities()
         }
         return GameWorldFrame(
             zone = zone,
@@ -3659,6 +3758,7 @@ class GameEngine @JvmOverloads constructor(
             equipmentLoadout = equipmentLoadout,
             equipmentPermission = evaluateEquipmentChangePermission(),
             characterXpProgress = when {
+                isAdventureRoomActive() -> adventureCharacterXpProgress
                 trainingProgression != null ->
                     trainingProgression!!.characterTrack.progressRatio.toFloat().coerceIn(0f, 1f)
                 earthProgression != null ->

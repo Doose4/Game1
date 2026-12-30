@@ -1,0 +1,157 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 2,
+    "identityHash": "85a3d83e656ef4b37e13ac56dbddf68d",
+    "entities": [
+      {
+        "tableName": "campaigns",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `heroName` TEXT NOT NULL, `currentZoneId` TEXT NOT NULL, `aetherShards` INTEGER NOT NULL, `vitalRank` INTEGER NOT NULL, `hasteRank` INTEGER NOT NULL, `powerRank` INTEGER NOT NULL, `unlockedSigils` TEXT NOT NULL, `defeatedBosses` TEXT NOT NULL, `discoveredZones` TEXT NOT NULL, `discoveredLore` TEXT NOT NULL, `campaignCompleted` INTEGER NOT NULL, `defeatsCount` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "heroName",
+            "columnName": "heroName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "currentZoneId",
+            "columnName": "currentZoneId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "aetherShards",
+            "columnName": "aetherShards",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "vitalRank",
+            "columnName": "vitalRank",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hasteRank",
+            "columnName": "hasteRank",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "powerRank",
+            "columnName": "powerRank",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "unlockedSigils",
+            "columnName": "unlockedSigils",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "defeatedBosses",
+            "columnName": "defeatedBosses",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "discoveredZones",
+            "columnName": "discoveredZones",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "discoveredLore",
+            "columnName": "discoveredLore",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "campaignCompleted",
+            "columnName": "campaignCompleted",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "defeatsCount",
+            "columnName": "defeatsCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtMs",
+            "columnName": "updatedAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        }
+      },
+      {
+        "tableName": "adventures",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`adventureId` TEXT NOT NULL, `saveRevision` INTEGER NOT NULL, `payloadFormatVersion` INTEGER NOT NULL, `permanentStateJson` TEXT NOT NULL, `resumeStateJson` TEXT NOT NULL, `updatedAtMs` INTEGER NOT NULL, PRIMARY KEY(`adventureId`))",
+        "fields": [
+          {
+            "fieldPath": "adventureId",
+            "columnName": "adventureId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "saveRevision",
+            "columnName": "saveRevision",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "payloadFormatVersion",
+            "columnName": "payloadFormatVersion",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "permanentStateJson",
+            "columnName": "permanentStateJson",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "resumeStateJson",
+            "columnName": "resumeStateJson",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtMs",
+            "columnName": "updatedAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "adventureId"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '85a3d83e656ef4b37e13ac56dbddf68d')"
+    ]
+  }
+}

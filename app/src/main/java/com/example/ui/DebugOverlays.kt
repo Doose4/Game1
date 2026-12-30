@@ -407,6 +407,7 @@ internal fun TrainingEncounterSelectorCard(
     hoodAppearance: HoodAppearance = HoodAppearance.HOOD_DOWN,
     onSelectCharacterPresentationMode: (CharacterPresentationMode) -> Unit = {},
     onSelectHoodAppearance: (HoodAppearance) -> Unit = {},
+    scrollable: Boolean = true,
     onCancel: () -> Unit
 ) {
     val computedPresetStats = remember(selectedCharacterLevel) {
@@ -422,8 +423,7 @@ internal fun TrainingEncounterSelectorCard(
             .testTag("training_encounter_modal")
     ) {
         Column(
-            modifier = Modifier
-                .verticalScroll(rememberScrollState())
+            modifier = (if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
