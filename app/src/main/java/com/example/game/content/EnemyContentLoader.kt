@@ -1,7 +1,6 @@
 package com.example.game.content
 
 import com.example.game.ElementType
-import com.example.game.EnemyArchetype
 import com.example.game.EnemyCatalog
 import com.example.game.EnemyCatalogSource
 import com.example.game.EnemySpec
@@ -24,7 +23,6 @@ data class EnemiesFileDto(
  */
 data class EnemyJsonDto(
     val id: String? = null,
-    val archetype: String? = null,
     val displayName: String? = null,
     val element: String? = null,
     val baseHp: Int? = null,
@@ -199,7 +197,6 @@ object EnemyContentValidator {
         }
 
         val seenIds = mutableSetOf<String>()
-        val seenArchetypes = mutableSetOf<EnemyArchetype>()
         val seenBossIds = mutableSetOf<String>()
         val seenUnlockedElements = mutableSetOf<ElementType>()
         val result = ArrayList<EnemySpec>(rawEnemies.size)
@@ -217,7 +214,6 @@ object EnemyContentValidator {
             }
 
             val enemyLabel = dto.id?.trim()?.takeIf { it.isNotEmpty() }
-                ?: dto.archetype?.trim()?.takeIf { it.isNotEmpty() }
                 ?: fallbackLabel
 
             val rawId = dto.id?.trim()
@@ -240,27 +236,6 @@ object EnemyContentValidator {
                 idValid = true
             }
             val id = if (idValid) rawId else null
-
-            val archetype = parseOptionalEnum<EnemyArchetype>(
-                raw = dto.archetype,
-                fileName = fileName,
-                enemyId = enemyLabel,
-                field = "archetype",
-                errors = errors
-            )
-            val archetypeValid = if (dto.archetype != null && archetype == null) {
-                false
-            } else if (archetype != null && !seenArchetypes.add(archetype)) {
-                errors += EnemyValidationError(
-                    file = fileName,
-                    enemyId = enemyLabel,
-                    field = "archetype",
-                    message = "Duplicate enemy archetype '${archetype.name}'."
-                )
-                false
-            } else {
-                true
-            }
 
             val displayName = dto.displayName
             if (displayName == null || displayName.isBlank()) {
@@ -406,7 +381,6 @@ object EnemyContentValidator {
 
             if (
                 id != null &&
-                archetypeValid &&
                 displayName != null && displayName.isNotBlank() &&
                 element != null &&
                 baseHp != null &&
@@ -424,7 +398,6 @@ object EnemyContentValidator {
             ) {
                 result += EnemySpec(
                     id = id,
-                    archetype = archetype,
                     displayName = displayName,
                     element = element,
                     baseHp = baseHp,

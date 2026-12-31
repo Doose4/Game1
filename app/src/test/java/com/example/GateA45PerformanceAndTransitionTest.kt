@@ -3,11 +3,16 @@ package com.example
 import android.app.Application
 import android.graphics.Bitmap
 import androidx.test.core.app.ApplicationProvider
+import com.example.game.CardinalDirection
 import com.example.game.DebugTrainingRoom
 import com.example.game.FrameTimingTracker
 import com.example.game.GameEngine
-import com.example.game.WorldZones
-import com.example.game.ZoneId
+import com.example.game.ObstacleKind
+import com.example.game.ObstacleRect
+import com.example.game.RoomRect
+import com.example.game.Vec2
+import com.example.game.ZoneDefinition
+import com.example.game.ZoneExit
 import com.example.ui.rendering.CachedVisualAsset
 import com.example.ui.rendering.CharacterAssetRegistry
 import com.example.ui.rendering.CharacterPresentationMode
@@ -93,14 +98,44 @@ class GateA45PerformanceAndTransitionTest {
             }
         )
 
-        val south1 = WorldZones.get(ZoneId.SOUTH_1.name)
-        val south2 = WorldZones.get(ZoneId.SOUTH_2.name)
-        val south3 = WorldZones.get(ZoneId.SOUTH_3.name)
+        val south2 = ZoneDefinition(
+            id = "SOUTH_2",
+            title = "South 2",
+            subtitle = "Fixture",
+            virtueTheme = "Test",
+            difficultyLabel = "Test",
+            worldWidth = 860f,
+            worldHeight = 960f,
+            groundBaseColorArgb = 0xFF2B241CL,
+            groundAccentColorArgb = 0xFF3E3427L,
+            particleColorArgb = 0xFFE5B85BL,
+            defaultSpawn = Vec2(430f, 130f),
+            walkableRects = listOf(RoomRect(140f, 70f, 580f, 800f)),
+            obstacles = listOf(
+                ObstacleRect(250f, 630f, 64f, 64f, ObstacleKind.STONE_PILLAR),
+                ObstacleRect(550f, 630f, 64f, 64f, ObstacleKind.STONE_PILLAR)
+            )
+        )
+        val south1 = south2.copy(
+            id = "SOUTH_1",
+            obstacles = emptyList(),
+            exits = listOf(
+                ZoneExit("South", CardinalDirection.SOUTH, Vec2(430f, 800f), targetZone = "SOUTH_2", spawnPos = Vec2(430f, 130f), accentColorArgb = 0xFFE5B85BL)
+            )
+        )
+        val south3 = south2.copy(
+            id = "SOUTH_3",
+            obstacles = emptyList(),
+            exits = listOf(
+                ZoneExit("North", CardinalDirection.NORTH, Vec2(430f, 100f), targetZone = "SOUTH_2", spawnPos = Vec2(430f, 750f), accentColorArgb = 0xFFE5B85BL)
+            )
+        )
+        val fixtures = mapOf(south1.id to south1, south2.id to south2, south3.id to south3)
 
         // Preload SOUTH_2 assets from SOUTH_1 before entering.
         val preloadFromSouth1 = VisualAssetRegistry.resolveAdjacentZoneSpecs(
             zone = south1,
-            resolveZoneById = WorldZones::findById,
+            resolveZoneById = fixtures::get,
             isDebugBuild = true
         )
         assertEquals(2, preloadFromSouth1.size)
@@ -141,18 +176,49 @@ class GateA45PerformanceAndTransitionTest {
 
     @Test
     fun adjacentZoneResolution_preloadsSouth2OnlyInDebugWithExperimentsEnabled() {
-        val south1 = WorldZones.get(ZoneId.SOUTH_1.name)
-        val south3 = WorldZones.get(ZoneId.SOUTH_3.name)
-        val haven = WorldZones.get(ZoneId.TOWN_HAVEN.name)
+        val south2 = ZoneDefinition(
+            id = "SOUTH_2",
+            title = "South 2",
+            subtitle = "Fixture",
+            virtueTheme = "Test",
+            difficultyLabel = "Test",
+            worldWidth = 860f,
+            worldHeight = 960f,
+            groundBaseColorArgb = 0xFF2B241CL,
+            groundAccentColorArgb = 0xFF3E3427L,
+            particleColorArgb = 0xFFE5B85BL,
+            defaultSpawn = Vec2(430f, 130f),
+            walkableRects = listOf(RoomRect(140f, 70f, 580f, 800f)),
+            obstacles = listOf(
+                ObstacleRect(250f, 630f, 64f, 64f, ObstacleKind.STONE_PILLAR),
+                ObstacleRect(550f, 630f, 64f, 64f, ObstacleKind.STONE_PILLAR)
+            )
+        )
+        val south1 = south2.copy(
+            id = "SOUTH_1",
+            obstacles = emptyList(),
+            exits = listOf(
+                ZoneExit("South", CardinalDirection.SOUTH, Vec2(430f, 800f), targetZone = "SOUTH_2", spawnPos = Vec2(430f, 130f), accentColorArgb = 0xFFE5B85BL)
+            )
+        )
+        val south3 = south2.copy(
+            id = "SOUTH_3",
+            obstacles = emptyList(),
+            exits = listOf(
+                ZoneExit("North", CardinalDirection.NORTH, Vec2(430f, 100f), targetZone = "SOUTH_2", spawnPos = Vec2(430f, 750f), accentColorArgb = 0xFFE5B85BL)
+            )
+        )
+        val haven = south2.copy(id = "TOWN_HAVEN", obstacles = emptyList(), exits = emptyList())
+        val fixtures = mapOf(south1.id to south1, south2.id to south2, south3.id to south3, haven.id to haven)
 
         val fromSouth1Debug = VisualAssetRegistry.resolveAdjacentZoneSpecs(
             zone = south1,
-            resolveZoneById = WorldZones::findById,
+            resolveZoneById = fixtures::get,
             isDebugBuild = true
         )
         val fromSouth3Debug = VisualAssetRegistry.resolveAdjacentZoneSpecs(
             zone = south3,
-            resolveZoneById = WorldZones::findById,
+            resolveZoneById = fixtures::get,
             isDebugBuild = true
         )
         val expectedKeys = setOf(
@@ -166,14 +232,14 @@ class GateA45PerformanceAndTransitionTest {
         assertTrue(
             VisualAssetRegistry.resolveAdjacentZoneSpecs(
                 zone = south1,
-                resolveZoneById = WorldZones::findById,
+                resolveZoneById = fixtures::get,
                 isDebugBuild = false
             ).isEmpty()
         )
         assertTrue(
             VisualAssetRegistry.resolveAdjacentZoneSpecs(
                 zone = south1,
-                resolveZoneById = WorldZones::findById,
+                resolveZoneById = fixtures::get,
                 isDebugBuild = true,
                 floorExperimentsEnabled = false,
                 boulderExperimentsEnabled = false
@@ -183,7 +249,7 @@ class GateA45PerformanceAndTransitionTest {
         assertTrue(
             VisualAssetRegistry.resolveAdjacentZoneSpecs(
                 zone = haven,
-                resolveZoneById = WorldZones::findById,
+                resolveZoneById = fixtures::get,
                 isDebugBuild = true
             ).isEmpty()
         )
@@ -200,7 +266,7 @@ class GateA45PerformanceAndTransitionTest {
             }
         )
         val spec = VisualAssetRegistry.TEMP_EARTH_FLOOR_SPEC
-        val south2Base = WorldZones.get(ZoneId.SOUTH_2.name).groundBaseColorArgb
+        val south2Base = 0xFF2B241CL
 
         // While loading (not cached, not failed), use compatible warm stone fallback color.
         val loadingColor = resolveZoneFloorFillColorArgb(
@@ -274,8 +340,7 @@ class GateA45PerformanceAndTransitionTest {
     fun dtClampAbove50ms_causesDeterministicSimulationTimeLoss() {
         val tracker = FrameTimingTracker()
         tracker.setEnabled(true)
-        val save = com.example.data.CampaignSave(heroName = "Wanderer")
-        val engine = GameEngine(initialSave = save)
+        val engine = GameEngine(heroName = "Wanderer")
         val startElapsed = engine.snapshot().simulationElapsedSec
 
         // Simulate 5 emulator-stalled loop iterations of 80ms each (0.40s real active time).

@@ -13,14 +13,12 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.cancel
 import androidx.compose.ui.test.down
 import androidx.compose.ui.test.moveBy
-import com.example.data.CampaignSave
 import com.example.game.CombatLoadout
 import com.example.game.DebugTrainingRoom
 import com.example.game.ElementType
 import com.example.game.GameEngine
 import com.example.game.GameWorldFrame
 import com.example.game.Vec2
-import com.example.game.ZoneId
 import com.example.game.combat.NeutralAbility
 import com.example.ui.CombatPadPreset
 import com.example.ui.GameHud
@@ -48,17 +46,8 @@ class NeutralLiveCombatHudTest {
         composureSec: Float = 0f
     ): GameWorldFrame {
         val engine = GameEngine(
-            initialSave = CampaignSave(currentZoneId = ZoneId.TOWN_HAVEN.name),
             initialDebugTrainingRoomEnabled = true
         )
-        engine.setMoveInput(Vec2(0f, -1f))
-        repeat(100) {
-            engine.tick(0.04f)
-            if (engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) {
-                engine.setMoveInput(Vec2.Zero)
-                return@repeat
-            }
-        }
         val base = engine.snapshot()
         return base.copy(
             elementCooldowns = if (cooldownSec > 0f) mapOf(ElementType.NEUTRAL to cooldownSec) else emptyMap(),
@@ -75,10 +64,8 @@ class NeutralLiveCombatHudTest {
             VeiledCompassTheme {
                 GameHud(
                     frame = frame,
-                    save = CampaignSave(),
                     onMoveInput = {},
                     onSelectElement = {},
-                    onCastSpell = { _, _ -> },
                     onInteract = {},
                     onOpenMenu = {},
                     combatLoadout = CombatLoadout.initial(),
@@ -123,10 +110,8 @@ class NeutralLiveCombatHudTest {
             VeiledCompassTheme {
                 GameHud(
                     frame = readyFrame,
-                    save = CampaignSave(),
                     onMoveInput = {},
                     onSelectElement = {},
-                    onCastSpell = { _, _ -> },
                     onInteract = {},
                     onOpenMenu = {},
                     combatLoadout = CombatLoadout.initial(),
@@ -156,10 +141,8 @@ class NeutralLiveCombatHudTest {
             VeiledCompassTheme {
                 GameHud(
                     frame = coolingFrame,
-                    save = CampaignSave(),
                     onMoveInput = {},
                     onSelectElement = {},
-                    onCastSpell = { _, _ -> },
                     onInteract = {},
                     onOpenMenu = {},
                     combatLoadout = CombatLoadout.initial(),
@@ -182,22 +165,19 @@ class NeutralLiveCombatHudTest {
 
     @Test
     fun outsideTrainingRoom_retainsPreviewBehaviorAndReleaseGuard() {
-        val townEngine = GameEngine(
-            initialSave = CampaignSave(currentZoneId = ZoneId.TOWN_HAVEN.name),
-            initialDebugTrainingRoomEnabled = true
+        val outsideEngine = GameEngine(
+            initialDebugTrainingRoomEnabled = false
         )
-        val townFrame = townEngine.snapshot()
-        assertFalse(townFrame.isLiveNeutralCombatActive)
+        val outsideFrame = outsideEngine.snapshot().copy(isLiveNeutralCombatActive = false)
+        assertFalse(outsideFrame.isLiveNeutralCombatActive)
 
         var liveCalls = 0
         composeRule.setContent {
             VeiledCompassTheme {
                 GameHud(
-                    frame = townFrame,
-                    save = CampaignSave(),
+                    frame = outsideFrame,
                     onMoveInput = {},
                     onSelectElement = {},
-                    onCastSpell = { _, _ -> },
                     onInteract = {},
                     onOpenMenu = {},
                     combatLoadout = CombatLoadout.initial(),

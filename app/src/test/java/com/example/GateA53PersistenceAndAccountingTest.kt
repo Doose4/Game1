@@ -9,7 +9,6 @@ import com.example.data.AdventureLoadState
 import com.example.data.AdventurePermanentState
 import com.example.data.AdventureResumeState
 import com.example.data.AdventureWriteResult
-import com.example.data.CampaignEntity
 import com.example.data.RoomAdventureRepository
 import com.example.data.SavedCharmRecord
 import com.example.data.SavedLevelUpSnapshot
@@ -83,22 +82,19 @@ class GateA53PersistenceAndAccountingTest {
     }
 
     @Test
-    fun proofDatabaseIdentity_isIsolatedFromProductionAndLegacyCampaign() = runBlocking {
+    fun proofDatabaseIdentity_isIsolatedFromProductionAdventureDatabase() = runBlocking {
         assertNotEquals(
             VeiledCompassDatabase.DATABASE_NAME,
             DebugAdventureProofHolder.DEBUG_PROOF_DATABASE_NAME
         )
 
-        val legacyFile = newDbFile("legacy")
+        val prodFile = newDbFile("prod")
         val proofFile = newDbFile("proof")
 
-        val legacyDb = Room.databaseBuilder(appContext, VeiledCompassDatabase::class.java, legacyFile.absolutePath)
-            .addMigrations(VeiledCompassDatabase.MIGRATION_1_2)
+        val prodDb = Room.databaseBuilder(appContext, VeiledCompassDatabase::class.java, prodFile.absolutePath)
+            .addMigrations(VeiledCompassDatabase.MIGRATION_1_2, VeiledCompassDatabase.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
-        legacyDb.campaignDao().upsertCampaign(
-            CampaignEntity(id = "primary", heroName = "LegacyHero", aetherShards = 777L)
-        )
 
         val proofHolder = DebugAdventureProofHolder.openOwnedForTest(appContext, proofFile.absolutePath)
         try {
@@ -107,13 +103,11 @@ class GateA53PersistenceAndAccountingTest {
             val created = controller.beginNewAdventureFlow(defaultHeroName = "ProofHero")
             assertTrue(created is AdventureSessionEventResult.Saved)
 
-            // Legacy campaign table remains untouched and proof DB has zero legacy rows.
-            assertEquals("LegacyHero", legacyDb.campaignDao().getCampaign("primary")?.heroName)
-            assertEquals(777L, legacyDb.campaignDao().getCampaign("primary")?.aetherShards)
-            assertNull(legacyDb.adventureDao().getAdventure("primary_adventure"))
+            // Production DB remains completely untouched by proof DB writes.
+            assertNull(prodDb.adventureDao().getAdventure("primary_adventure"))
         } finally {
             proofHolder.closeIfOwned()
-            legacyDb.close()
+            prodDb.close()
         }
     }
 

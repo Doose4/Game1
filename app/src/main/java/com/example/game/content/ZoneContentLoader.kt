@@ -11,12 +11,12 @@ import com.example.game.MapDialogueRegistry
 import com.example.game.ObstacleKind
 import com.example.game.ObstacleRect
 import com.example.game.RoomRect
+import com.example.game.RoomRegistry
 import com.example.game.Vec2
-import com.example.game.WorldZones
 import com.example.game.ZoneCatalogSource
 import com.example.game.ZoneDefinition
 import com.example.game.ZoneExit
-import com.example.game.ZoneId
+import com.example.game.ZoneIdRules
 import com.example.game.movement.CollisionSystem
 import com.squareup.moshi.JsonDataException
 import com.squareup.moshi.Moshi
@@ -138,7 +138,7 @@ object ZoneContentLoader {
         inputStream: InputStream,
         fileName: String = DEFAULT_ZONES_FILE,
         enemyRegistry: EnemyRegistry = EnemyCatalog,
-        expectedDialogueRefs: List<DialogueInteractableRef> = WorldZones.builtinDialogueRefs()
+        expectedDialogueRefs: List<DialogueInteractableRef> = emptyList()
     ): List<ZoneDefinition> {
         val json = try {
             inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -161,7 +161,7 @@ object ZoneContentLoader {
         json: String,
         fileName: String = DEFAULT_ZONES_FILE,
         enemyRegistry: EnemyRegistry = EnemyCatalog,
-        expectedDialogueRefs: List<DialogueInteractableRef> = WorldZones.builtinDialogueRefs()
+        expectedDialogueRefs: List<DialogueInteractableRef> = emptyList()
     ): List<ZoneDefinition> {
         if (json.isBlank()) {
             throw ZoneValidationException(
@@ -233,7 +233,7 @@ object ZoneContentValidator {
         fileDto: ZonesFileDto,
         fileName: String = ZoneContentLoader.DEFAULT_ZONES_FILE,
         enemyRegistry: EnemyRegistry = EnemyCatalog,
-        expectedDialogueRefs: List<DialogueInteractableRef> = WorldZones.builtinDialogueRefs()
+        expectedDialogueRefs: List<DialogueInteractableRef> = emptyList()
     ): List<ZoneDefinition> {
         val errors = mutableListOf<ZoneValidationError>()
 
@@ -395,15 +395,6 @@ object ZoneContentValidator {
                     floorVisualKey = dto.floorVisualKey?.trim()?.takeIf { it.isNotEmpty() }
                 )
             }
-        }
-
-        if (ZoneId.TOWN_HAVEN.name !in seenZoneIds) {
-            errors += ZoneValidationError(
-                file = fileName,
-                zoneId = ZoneId.TOWN_HAVEN.name,
-                field = "id",
-                message = "Missing required safe haven zone definition '${ZoneId.TOWN_HAVEN.name}'."
-            )
         }
 
         for (ref in expectedDialogueRefs) {
@@ -800,12 +791,12 @@ object ZoneContentValidator {
             )
             return null
         }
-        if (!WorldZones.isValidZoneIdFormat(trimmed)) {
+        if (!ZoneIdRules.isValidZoneIdFormat(trimmed)) {
             errors += ZoneValidationError(
                 file = fileName,
                 zoneId = zoneLabel,
                 field = field,
-                message = "Invalid zone id '$trimmed' for '$field' (allowed pattern: ${WorldZones.ZONE_ID_PATTERN.pattern})."
+                message = "Invalid zone id '$trimmed' for '$field' (allowed pattern: ${ZoneIdRules.ZONE_ID_PATTERN.pattern})."
             )
             return null
         }
@@ -899,7 +890,7 @@ object ZoneCatalogLoader {
         openStream: () -> InputStream,
         fileName: String = ZoneContentLoader.DEFAULT_ZONES_FILE,
         enemyRegistry: EnemyRegistry = EnemyCatalog,
-        expectedDialogueRefs: List<DialogueInteractableRef> = WorldZones.builtinDialogueRefs(),
+        expectedDialogueRefs: List<DialogueInteractableRef> = emptyList(),
         onFallback: ((Exception) -> Unit)? = null
     ): ZoneCatalogSource = loadIntoCatalogOrFallback(
         openStream = openStream,
@@ -921,12 +912,12 @@ object ZoneCatalogLoader {
             val loaded = openStream().use { stream ->
                 ZoneContentLoader.loadFromStream(stream, fileName, enemyRegistry, expectedDialogueRefs)
             }
-            WorldZones.installLoadedZones(loaded)
-            WorldZones.activeSource
+            RoomRegistry.installLoadedZones(loaded)
+            RoomRegistry.activeSource
         } catch (e: Exception) {
-            WorldZones.resetToFallback()
+            RoomRegistry.resetToFallback()
             onFallback?.invoke(e)
-            WorldZones.activeSource
+            RoomRegistry.activeSource
         }
     }
 }

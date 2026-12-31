@@ -1,7 +1,11 @@
 package com.example
 
-import com.example.data.CampaignRepository
-import com.example.data.CampaignSave
+import com.example.data.AdventureLoadState
+import com.example.data.AdventurePermanentState
+import com.example.data.AdventureRecord
+import com.example.data.AdventureRepository
+import com.example.data.AdventureResumeState
+import com.example.data.AdventureWriteResult
 import com.example.game.DebugTrainingRoom
 import com.example.game.EarthProgressionSession
 import com.example.game.EarthProgressionStage
@@ -12,7 +16,6 @@ import com.example.game.TrainingCombat
 import com.example.game.TrainingEncounter
 import com.example.game.TrainingProgressionSession
 import com.example.game.Vec2
-import com.example.game.ZoneId
 import com.example.game.combat.CombatDamageCalculator
 import com.example.game.combat.CombatDamageDirection
 import com.example.game.combat.CombatKeyGesture
@@ -27,7 +30,6 @@ import com.example.game.progression.ProgressionTrack
 import com.example.game.progression.TrainingStat
 import com.example.ui.GameModal
 import com.example.ui.GameViewModel
-import com.example.ui.MenuTab
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -46,48 +48,93 @@ import java.util.Locale
 @OptIn(ExperimentalCoroutinesApi::class)
 class GateA31AuditRepairsTest {
 
-    private class InMemoryCampaignRepository(initial: CampaignSave = CampaignSave()) : CampaignRepository {
-        private val flow = MutableStateFlow<CampaignSave?>(initial)
-        override fun observePrimarySave(): Flow<CampaignSave?> = flow
-        override suspend fun ensurePrimarySave(defaultHeroName: String): Result<CampaignSave> =
-            Result.success(flow.value ?: CampaignSave(heroName = defaultHeroName))
-        override suspend fun saveProgress(save: CampaignSave): Result<Unit> {
-            flow.value = save
-            return Result.success(Unit)
+    private class InMemoryAdventureRepository : AdventureRepository {
+        private val flow = MutableStateFlow<AdventureLoadState>(AdventureLoadState.Empty)
+        override val pendingWrite: kotlinx.coroutines.flow.StateFlow<com.example.data.PendingAdventureWrite?> =
+            MutableStateFlow(null)
+
+        override fun observeAdventure(adventureId: String): Flow<AdventureLoadState> = flow
+        override suspend fun loadAdventure(adventureId: String): AdventureLoadState = flow.value
+
+        override suspend fun createInitialAdventure(
+            permanentState: AdventurePermanentState,
+            resumeState: AdventureResumeState,
+            adventureId: String
+        ): AdventureWriteResult {
+            val record = AdventureRecord(
+                adventureId = adventureId,
+                saveRevision = 1L,
+                payloadFormatVersion = com.example.data.AdventureJsonCodec.CURRENT_PAYLOAD_FORMAT_VERSION,
+                instanceId = "inst_test_1",
+                permanentState = permanentState,
+                resumeState = resumeState,
+                updatedAtMs = 1L
+            )
+            flow.value = AdventureLoadState.Loaded(record)
+            return AdventureWriteResult.Committed(record)
         }
-        override suspend fun saveUpgrades(save: CampaignSave): Result<Unit> = saveProgress(save)
-        override suspend fun resetCampaign(heroName: String): Result<Unit> {
-            val fresh = CampaignSave(heroName = heroName)
-            flow.value = fresh
-            return Result.success(Unit)
+
+        override suspend fun saveAdventure(
+            expectedRevision: Long,
+            expectedInstanceId: String,
+            permanentState: AdventurePermanentState,
+            resumeState: AdventureResumeState,
+            adventureId: String
+        ): AdventureWriteResult {
+            val record = AdventureRecord(
+                adventureId = adventureId,
+                saveRevision = expectedRevision + 1L,
+                payloadFormatVersion = com.example.data.AdventureJsonCodec.CURRENT_PAYLOAD_FORMAT_VERSION,
+                instanceId = expectedInstanceId,
+                permanentState = permanentState,
+                resumeState = resumeState,
+                updatedAtMs = 2L
+            )
+            flow.value = AdventureLoadState.Loaded(record)
+            return AdventureWriteResult.Committed(record)
         }
+
+        override suspend fun replaceAdventure(
+            expectedRevision: Long?,
+            permanentState: AdventurePermanentState,
+            resumeState: AdventureResumeState,
+            adventureId: String
+        ): AdventureWriteResult {
+            val record = AdventureRecord(
+                adventureId = adventureId,
+                saveRevision = (expectedRevision ?: 0L) + 1L,
+                payloadFormatVersion = com.example.data.AdventureJsonCodec.CURRENT_PAYLOAD_FORMAT_VERSION,
+                instanceId = "inst_test_replaced",
+                permanentState = permanentState,
+                resumeState = resumeState,
+                updatedAtMs = 3L
+            )
+            flow.value = AdventureLoadState.Loaded(record)
+            return AdventureWriteResult.Committed(record)
+        }
+
+        override suspend fun retryPendingWrite(): AdventureWriteResult? = null
+        override fun clearPendingWrite() = Unit
     }
 
     private fun enterTrainingEngine(roll: Double = 0.5): GameEngine {
         val engine = GameEngine(
-            initialSave = CampaignSave(currentZoneId = ZoneId.TOWN_HAVEN.name),
             initialDebugTrainingRoomEnabled = true,
             neutralDamageRandomSource = DamageRandomSource { roll }
         )
-        engine.setMoveInput(Vec2(0f, -1f))
-        repeat(120) {
-            engine.tick(0.04f)
-            if (engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) {
-                engine.setMoveInput(Vec2.Zero)
-                return engine
-            }
-        }
-        error("Failed to enter DEBUG_TRAINING")
+        check(engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) { "Failed to enter DEBUG_TRAINING" }
+        return engine
     }
 
     @Test
     fun applicationSuspension_freezesSimulationPreservesStateAndModalAndResetsTiming() {
         Dispatchers.setMain(Dispatchers.Unconfined)
         val viewModel = GameViewModel(
-            repository = InMemoryCampaignRepository(CampaignSave(currentZoneId = ZoneId.TOWN_HAVEN.name)),
+            adventureRepository = InMemoryAdventureRepository(),
             defaultHeroName = "TestHero"
         )
         try {
+            viewModel.launchStandaloneTrainingGrounds()
             val startFrame = viewModel.worldFrame.value
             assertNotNull(startFrame)
             // Verify simulation moves while foregrounded.
@@ -97,7 +144,7 @@ class GateA31AuditRepairsTest {
             assertTrue("Expected foreground simulation to advance position", movedFrame.playerPos.x > startFrame!!.playerPos.x + 1f)
 
             // Suspend -> movement clears, simulation freezes completely, modal stays intact.
-            viewModel.openMenu(MenuTab.SETTINGS)
+            viewModel.openMenu()
             val beforeBg = viewModel.worldFrame.value!!
             viewModel.setGameplayForegrounded(false)
             viewModel.setMoveInput(Vec2(1f, 0f))

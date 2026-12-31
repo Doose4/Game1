@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -27,7 +26,6 @@ import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Adjust
 import androidx.compose.material.icons.filled.Air
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Terrain
@@ -41,7 +39,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,58 +48,45 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerId
-import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.data.CampaignSave
 import com.example.game.CombatLoadout
 import com.example.game.CombatSlot
 import com.example.game.ElementType
 import com.example.game.GameWorldFrame
-import com.example.game.SpellCatalog
-import com.example.game.SpellTier
 import com.example.game.Vec2
 import com.example.game.combat.CombatKeyGesture
 import com.example.game.combat.EarthGestureMapping
 import com.example.game.combat.NeutralAbility
 import com.example.game.combat.NeutralGestureMapping
-import com.example.ui.theme.AirYellow
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.CooldownDisabledBorder
 import com.example.ui.theme.CooldownDisabledGray
 import com.example.ui.theme.CrimsonDanger
 import com.example.ui.theme.EarthGreen
-import com.example.ui.theme.EmeraldVital
 import com.example.ui.theme.MutedSteel
 import com.example.ui.theme.NeutralGrayReadyBorder
-import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.ParchmentInk
 import com.example.ui.theme.SlateBorder
-import com.example.ui.theme.WaterBlue
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
-import kotlin.math.hypot
 import kotlinx.coroutines.delay
 
 private val PyramidBottomClearance = 54.dp
@@ -116,21 +100,12 @@ internal val COMPOSURE_COUNTDOWN_OVERHANG = 4.dp
 private data class ActiveFlickState(
     val element: ElementType,
     val gesture: CombatKeyGesture
-) {
-    val tier: SpellTier
-        get() = gestureToLegacyTier(gesture)
-}
+)
 
 private data class ConfirmedNeutralPreview(
     val ability: NeutralAbility,
     val token: Long
 )
-
-private fun gestureToLegacyTier(gesture: CombatKeyGesture): SpellTier = when (gesture) {
-    CombatKeyGesture.TAP -> SpellTier.MEDIUM
-    CombatKeyGesture.FLICK_UP -> SpellTier.STRONG
-    CombatKeyGesture.FLICK_DOWN -> SpellTier.FAST
-}
 
 private fun neutralGestureDirectionLabel(gesture: CombatKeyGesture): String = when (gesture) {
     CombatKeyGesture.TAP -> "● TAP"
@@ -141,20 +116,18 @@ private fun neutralGestureDirectionLabel(gesture: CombatKeyGesture): String = wh
 @Composable
 fun GameHud(
     frame: GameWorldFrame,
-    save: CampaignSave,
     textScaleFactor: Float = 1.0f,
     onMoveInput: (Vec2) -> Unit,
     onSelectElement: (ElementType) -> Unit,
-    onCastSpell: (ElementType, SpellTier) -> Unit,
     onInteract: () -> Unit,
     onOpenMenu: () -> Unit,
     modifier: Modifier = Modifier,
-    combatLoadout: CombatLoadout? = null,
+    combatLoadout: CombatLoadout = frame.effectiveLiveCombatLoadout,
     neutralGesturePreviewEnabled: Boolean = false,
     onNeutralPreviewAbility: (NeutralAbility) -> Unit = {},
     onNeutralAbilityActivate: ((NeutralAbility) -> Boolean)? = null,
     inputEnabled: Boolean = true,
-    liveElements: Set<ElementType> = emptySet(),
+    liveElements: Set<ElementType> = frame.effectiveLiveElements,
     onLiveAbilityActivate: ((ElementType, CombatKeyGesture) -> Boolean)? = null
 ) {
     val effectiveLiveCallback: ((ElementType, CombatKeyGesture) -> Boolean)? = when {
@@ -200,6 +173,7 @@ fun GameHud(
             confirmedNeutralLive = null
         }
     }
+
     val baseLabelSmall = MaterialTheme.typography.labelSmall
     val baseLabelLarge = MaterialTheme.typography.labelLarge
     val baseBodyMedium = MaterialTheme.typography.bodyMedium
@@ -229,181 +203,49 @@ fun GameHud(
                 .navigationBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
-            if (frame.isLiveNeutralCombatActive) {
-                val trainingAlpha = resolveVerticalStatusBarAlpha(
+            val statusAlpha = resolveVerticalStatusBarAlpha(
+                currentHp = frame.trainingPlayerHp,
+                maxHp = frame.trainingPlayerMaxHp,
+                isInCombat = frame.enemies.any { it.isTrainingEnemy },
+                isActiveTraining = frame.isLiveNeutralCombatActive,
+                isSafeZone = frame.zone.isSafeZone
+            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxHeight()
+                    .padding(bottom = trainingBarBottomPadding)
+                    .testTag("training_left_hud_rail")
+            ) {
+                HudIconAction(
+                    icon = Icons.Filled.Menu,
+                    contentDescription = stringResource(R.string.cd_menu_button),
+                    tint = BurnishedGold,
+                    tag = "menu_button",
+                    onClick = onOpenMenu
+                )
+                Spacer(modifier = Modifier.height(TRAINING_BAR_MENU_GAP))
+                VerticalStatusBar(
                     currentHp = frame.trainingPlayerHp,
                     maxHp = frame.trainingPlayerMaxHp,
-                    isInCombat = frame.enemies.any { it.isTrainingEnemy },
-                    isActiveTraining = true,
-                    isSafeZone = frame.zone.isSafeZone
+                    xpFraction = frame.characterXpProgress,
+                    xpLevelUpEventId = frame.xpLevelUpEventId,
+                    tempHp = frame.stoneguardTempHp,
+                    showNumericHp = false,
+                    alpha = statusAlpha,
+                    textScaleFactor = textScaleFactor,
+                    modifier = Modifier.weight(1f)
                 )
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .fillMaxHeight()
-                        .padding(bottom = trainingBarBottomPadding)
-                        .testTag("training_left_hud_rail")
-                ) {
-                    HudIconAction(
-                        icon = Icons.Filled.Menu,
-                        contentDescription = stringResource(R.string.cd_menu_button),
-                        tint = BurnishedGold,
-                        tag = "menu_button",
-                        onClick = onOpenMenu
-                    )
-                    Spacer(modifier = Modifier.height(TRAINING_BAR_MENU_GAP))
-                    VerticalStatusBar(
-                        currentHp = frame.trainingPlayerHp,
-                        maxHp = frame.trainingPlayerMaxHp,
-                        xpFraction = frame.characterXpProgress,
-                        xpLevelUpEventId = frame.xpLevelUpEventId,
-                        tempHp = frame.stoneguardTempHp,
-                        showNumericHp = false,
-                        alpha = trainingAlpha,
-                        textScaleFactor = textScaleFactor,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
             }
 
-            // TOP STATUS BAR
+            // Center banners (Zone/Lore + Level-Up)
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top
-                ) {
-                    if (!frame.isLiveNeutralCombatActive) {
-                        // Left: Vitality & Shards (Sigil lights moved cleanly to Havenreach Mirror Portal)
-                        Surface(
-                            shape = CutCornerShape(8.dp),
-                            color = ObsidianSurface.copy(alpha = 0.88f),
-                            border = BorderStroke(1.dp, SlateBorder)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = "HP ${frame.playerHp}/${frame.playerMaxHp}",
-                                        style = labelSmallScaled,
-                                        color = ParchmentInk
-                                    )
-                                    if (frame.wardRemainingSec > 0f) {
-                                        Text(
-                                            text = "WARD",
-                                            style = labelSmallScaled,
-                                            color = EarthGreen
-                                        )
-                                    }
-                                    if (frame.hasteRemainingSec > 0f) {
-                                        Text(
-                                            text = "HASTE",
-                                            style = labelSmallScaled,
-                                            color = WaterBlue
-                                        )
-                                    }
-                                    if (frame.isPlayerInStagnation) {
-                                        Text(
-                                            text = "STAGNANT",
-                                            style = labelSmallScaled,
-                                            color = AirYellow
-                                        )
-                                    }
-                                }
-
-                                // Sharp HP Bar
-                                Box(
-                                    modifier = Modifier
-                                        .width(146.dp)
-                                        .height(7.dp)
-                                        .background(ObsidianVoid)
-                                ) {
-                                    val hpFrac = (frame.playerHp.toFloat() / frame.playerMaxHp.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxHeight()
-                                            .fillMaxWidth(hpFrac)
-                                            .background(if (hpFrac > 0.35f) EmeraldVital else CrimsonDanger)
-                                    )
-                                }
-
-                                // Shards counter
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = BurnishedGold,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Text(
-                                        text = "${save.aetherShards} Shards",
-                                        style = labelSmallScaled,
-                                        color = BurnishedGold
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Right: Zone Plaque (campaign only) + Single Menu Button
-                    Row(
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (!frame.isLiveNeutralCombatActive) {
-                            Surface(
-                                shape = CutCornerShape(8.dp),
-                                color = ObsidianSurface.copy(alpha = 0.88f),
-                                border = BorderStroke(1.dp, frame.zone.particleColorArgb.toComposeColor().copy(alpha = 0.7f))
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    horizontalAlignment = Alignment.End
-                                ) {
-                                    Text(
-                                        text = frame.zone.title,
-                                        style = labelLargeScaled,
-                                        color = ParchmentInk,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${frame.zone.virtueTheme} · ${frame.zone.difficultyLabel}",
-                                        style = labelSmallScaled,
-                                        color = frame.zone.particleColorArgb.toComposeColor(),
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-
-                        if (!frame.isLiveNeutralCombatActive) {
-                            HudIconAction(
-                                icon = Icons.Filled.Menu,
-                                contentDescription = stringResource(R.string.cd_menu_button),
-                                tint = BurnishedGold,
-                                tag = "menu_button",
-                                onClick = onOpenMenu
-                            )
-                        }
-                    }
-                }
-
-                // Center Zone/Lore Banner
                 AnimatedVisibility(
                     visible = frame.activeBanner != null && !frame.isDefeatOverlayActive,
                     enter = fadeIn(),
@@ -424,7 +266,6 @@ fun GameHud(
                     }
                 }
 
-                // Nonblocking Level-Up Notification (stat gains only — no healing amount)
                 val showLevelUpNotice = (frame.levelUpNoticeText != null || frame.neutralLevelUpNoticeText != null) &&
                     !frame.isDefeatOverlayActive
                 AnimatedVisibility(
@@ -466,7 +307,7 @@ fun GameHud(
                 }
             }
 
-            // CONTEXTUAL INTERACT BUTTON (Bottom-Center, clear of Joystick & Compass)
+            // Contextual Interact button
             val nearby = frame.nearbyInteractable
             if (nearby != null && !frame.isDefeatOverlayActive) {
                 Button(
@@ -495,7 +336,7 @@ fun GameHud(
                 }
             }
 
-            // BOTTOM CONTROLS: Left Responsive Joystick + Right Japanese Flick Spell Compass
+            // Bottom Controls: Left VirtualJoystick + Right Pyramid Live Combat Pad
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -513,18 +354,12 @@ fun GameHud(
                 Column(
                     horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = if (combatLoadout != null) {
-                        Modifier.padding(bottom = PyramidBottomClearance)
-                    } else {
-                        Modifier
-                    }
+                    modifier = Modifier.padding(bottom = PyramidBottomClearance)
                 ) {
-                    val flick = activeFlick?.takeIf {
-                        combatLoadout == null || combatLoadout.isEquipped(it.element)
-                    }
+                    val flick = activeFlick?.takeIf { combatLoadout.isEquipped(it.element) }
                     val activeConfirmedPreview = if (neutralGesturePreviewEnabled && !isNeutralLiveCombat) confirmedNeutralPreview else null
                     val activeConfirmedLive = if (isNeutralLiveCombat) confirmedNeutralLive else null
-                    if (flick != null && neutralGesturePreviewEnabled && flick.element == ElementType.NEUTRAL) {
+                    if (flick != null && flick.element == ElementType.NEUTRAL) {
                         val ability = NeutralGestureMapping.abilityFor(flick.gesture)
                         Surface(
                             shape = CutCornerShape(6.dp),
@@ -582,48 +417,6 @@ fun GameHud(
                                     },
                                     style = labelSmallScaled,
                                     color = if (unlocked) ParchmentInk else MutedSteel,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    } else if (flick != null) {
-                        val spec = SpellCatalog.get(flick.element, flick.tier)
-                        val cdRem = frame.elementCooldowns[flick.element] ?: 0f
-                        val strongLocked = flick.tier == SpellTier.STRONG && flick.element !in frame.unlockedStrongElements
-                        val tierArrow = flick.tier.shortLabel
-                        val borderTint = if (strongLocked) {
-                            CooldownDisabledBorder
-                        } else if (flick.element == ElementType.NEUTRAL) {
-                            NeutralGrayReadyBorder
-                        } else {
-                            flick.element.composeColor
-                        }
-                        Surface(
-                            shape = CutCornerShape(6.dp),
-                            color = ObsidianVoid.copy(alpha = 0.92f),
-                            border = BorderStroke(1.5.dp, borderTint)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = "$tierArrow ${flick.tier.label.uppercase(Locale.US)}",
-                                    style = labelSmallScaled,
-                                    color = if (strongLocked) MutedSteel else borderTint,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = when {
-                                        strongLocked -> "Locked (Beat Stage 2)"
-                                        cdRem > 0f -> "${spec.name} (${String.format(Locale.US, "%.1fs", cdRem)})"
-                                        flick.element == ElementType.NEUTRAL -> "${spec.name} · Rk ${frame.neutralEvolutionRank}"
-                                        else -> spec.name
-                                    },
-                                    style = labelSmallScaled,
-                                    color = if (strongLocked) MutedSteel else ParchmentInk,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -694,11 +487,7 @@ fun GameHud(
                                 )
                         ) {
                             Text(
-                                text = if (neutralGesturePreviewEnabled) {
-                                    "TAP Strike · ▲ Slingshot · ▼ Composure"
-                                } else {
-                                    "TAP MID · ▲ FAR · ▼ CLOSE"
-                                },
+                                text = "TAP Strike · ▲ Slingshot · ▼ Composure",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = (9f * textScaleFactor).sp
                                 ),
@@ -710,76 +499,59 @@ fun GameHud(
                         }
                     }
 
-                    if (combatLoadout != null) {
-                        PyramidSpellPad(
-                            loadout = combatLoadout,
-                            frame = frame,
-                            activeFlick = activeFlick,
-                            textScaleFactor = textScaleFactor,
-                            onFlickChanged = { next ->
-                                activeFlick = next
-                                if (next != null) {
-                                    confirmedNeutralPreview = null
-                                    confirmedNeutralLive = null
-                                    if (!neutralGesturePreviewEnabled) {
-                                        onSelectElement(next.element)
-                                    }
-                                }
-                            },
-                            onCastSpell = onCastSpell,
-                            neutralGesturePreviewEnabled = neutralGesturePreviewEnabled && !isNeutralLiveCombat,
-                            isNeutralLiveCombat = isNeutralLiveCombat,
-                            onNeutralPreviewRelease = { ability ->
-                                val token = nextPreviewToken + 1L
-                                nextPreviewToken = token
-                                confirmedNeutralPreview = ConfirmedNeutralPreview(ability, token)
-                                onNeutralPreviewAbility(ability)
-                            },
-                            onNeutralLiveRelease = { ability ->
-                                val gesture = when (ability) {
-                                    NeutralAbility.STRIKE -> CombatKeyGesture.TAP
-                                    NeutralAbility.SLINGSHOT -> CombatKeyGesture.FLICK_UP
-                                    NeutralAbility.COMPOSURE -> CombatKeyGesture.FLICK_DOWN
-                                }
-                                val activated = effectiveLiveCallback?.invoke(ElementType.NEUTRAL, gesture) == true
-                                if (activated) {
-                                    val token = nextPreviewToken + 1L
-                                    nextPreviewToken = token
-                                    confirmedNeutralLive = ConfirmedNeutralPreview(ability, token)
-                                }
-                                activated
-                            },
-                            liveElements = effectiveLiveElements,
-                            onLiveAbilityRelease = { element, gesture ->
-                                val activated = effectiveLiveCallback?.invoke(element, gesture) == true
-                                if (activated && element == ElementType.NEUTRAL) {
-                                    val ability = NeutralGestureMapping.abilityFor(gesture)
-                                    val token = nextPreviewToken + 1L
-                                    nextPreviewToken = token
-                                    confirmedNeutralLive = ConfirmedNeutralPreview(ability, token)
-                                }
-                                activated
-                            }
-                        )
-                    } else {
-                        CompassSpellPad(
-                            frame = frame,
-                            activeFlick = activeFlick,
-                            textScaleFactor = textScaleFactor,
-                            onFlickChanged = { next ->
-                                activeFlick = next
-                                if (next != null) {
+                    PyramidCombatPad(
+                        loadout = combatLoadout,
+                        frame = frame,
+                        activeFlick = activeFlick,
+                        textScaleFactor = textScaleFactor,
+                        onFlickChanged = { next ->
+                            activeFlick = next
+                            if (next != null) {
+                                confirmedNeutralPreview = null
+                                confirmedNeutralLive = null
+                                if (!neutralGesturePreviewEnabled) {
                                     onSelectElement(next.element)
                                 }
-                            },
-                            onCastSpell = onCastSpell
-                        )
-                    }
+                            }
+                        },
+                        neutralGesturePreviewEnabled = neutralGesturePreviewEnabled && !isNeutralLiveCombat,
+                        isNeutralLiveCombat = isNeutralLiveCombat,
+                        onNeutralPreviewRelease = { ability ->
+                            val token = nextPreviewToken + 1L
+                            nextPreviewToken = token
+                            confirmedNeutralPreview = ConfirmedNeutralPreview(ability, token)
+                            onNeutralPreviewAbility(ability)
+                        },
+                        onNeutralLiveRelease = { ability ->
+                            val gesture = when (ability) {
+                                NeutralAbility.STRIKE -> CombatKeyGesture.TAP
+                                NeutralAbility.SLINGSHOT -> CombatKeyGesture.FLICK_UP
+                                NeutralAbility.COMPOSURE -> CombatKeyGesture.FLICK_DOWN
+                            }
+                            val activated = effectiveLiveCallback?.invoke(ElementType.NEUTRAL, gesture) == true
+                            if (activated) {
+                                val token = nextPreviewToken + 1L
+                                nextPreviewToken = token
+                                confirmedNeutralLive = ConfirmedNeutralPreview(ability, token)
+                            }
+                            activated
+                        },
+                        liveElements = effectiveLiveElements,
+                        onLiveAbilityRelease = { element, gesture ->
+                            val activated = effectiveLiveCallback?.invoke(element, gesture) == true
+                            if (activated && element == ElementType.NEUTRAL) {
+                                val ability = NeutralGestureMapping.abilityFor(gesture)
+                                val token = nextPreviewToken + 1L
+                                nextPreviewToken = token
+                                confirmedNeutralLive = ConfirmedNeutralPreview(ability, token)
+                            }
+                            activated
+                        }
+                    )
                 }
             }
         }
 
-        // FULL-SCREEN DEFEAT OVERLAY (holds ~1.5s before Havenreach revival)
         AnimatedVisibility(
             visible = frame.isDefeatOverlayActive,
             enter = fadeIn(),
@@ -820,7 +592,7 @@ fun GameHud(
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = "Your flame falters in the dark. Returning to Havenreach Hearth...",
+                            text = "Your flame falters in the dark. Returning...",
                             style = bodyScaled,
                             color = ParchmentInk,
                             textAlign = TextAlign.Center
@@ -833,101 +605,12 @@ fun GameHud(
 }
 
 @Composable
-private fun CompassSpellPad(
-    frame: GameWorldFrame,
-    activeFlick: ActiveFlickState?,
-    textScaleFactor: Float,
-    onFlickChanged: (ActiveFlickState?) -> Unit,
-    onCastSpell: (ElementType, SpellTier) -> Unit
-) {
-    val keyWidth = 56.dp
-    val keyHeight = 52.dp
-    val gap = 5.dp
-
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(gap)
-    ) {
-        // NORTH = AIR (Yellow)
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(gap),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Spacer(modifier = Modifier.size(keyWidth, keyHeight))
-            CompassElementKey(
-                element = ElementType.AIR,
-                frame = frame,
-                activeFlick = activeFlick,
-                textScaleFactor = textScaleFactor,
-                onFlickChanged = onFlickChanged,
-                onCastSpell = onCastSpell,
-                modifier = Modifier.size(keyWidth, keyHeight)
-            )
-            Spacer(modifier = Modifier.size(keyWidth, keyHeight))
-        }
-
-        // WEST = FIRE (Red) | CENTER = NEUTRAL (Gray) | EAST = WATER (Blue)
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(gap),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            CompassElementKey(
-                element = ElementType.FIRE,
-                frame = frame,
-                activeFlick = activeFlick,
-                textScaleFactor = textScaleFactor,
-                onFlickChanged = onFlickChanged,
-                onCastSpell = onCastSpell,
-                modifier = Modifier.size(keyWidth, keyHeight)
-            )
-            CompassElementKey(
-                element = ElementType.NEUTRAL,
-                frame = frame,
-                activeFlick = activeFlick,
-                textScaleFactor = textScaleFactor,
-                onFlickChanged = onFlickChanged,
-                onCastSpell = onCastSpell,
-                modifier = Modifier.size(keyWidth, keyHeight)
-            )
-            CompassElementKey(
-                element = ElementType.WATER,
-                frame = frame,
-                activeFlick = activeFlick,
-                textScaleFactor = textScaleFactor,
-                onFlickChanged = onFlickChanged,
-                onCastSpell = onCastSpell,
-                modifier = Modifier.size(keyWidth, keyHeight)
-            )
-        }
-
-        // SOUTH = EARTH (Green)
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(gap),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Spacer(modifier = Modifier.size(keyWidth, keyHeight))
-            CompassElementKey(
-                element = ElementType.EARTH,
-                frame = frame,
-                activeFlick = activeFlick,
-                textScaleFactor = textScaleFactor,
-                onFlickChanged = onFlickChanged,
-                onCastSpell = onCastSpell,
-                modifier = Modifier.size(keyWidth, keyHeight)
-            )
-            Spacer(modifier = Modifier.size(keyWidth, keyHeight))
-        }
-    }
-}
-
-@Composable
-private fun PyramidSpellPad(
+private fun PyramidCombatPad(
     loadout: CombatLoadout,
     frame: GameWorldFrame,
     activeFlick: ActiveFlickState?,
     textScaleFactor: Float,
     onFlickChanged: (ActiveFlickState?) -> Unit,
-    onCastSpell: (ElementType, SpellTier) -> Unit,
     neutralGesturePreviewEnabled: Boolean = false,
     isNeutralLiveCombat: Boolean = false,
     onNeutralPreviewRelease: (NeutralAbility) -> Unit = {},
@@ -944,7 +627,6 @@ private fun PyramidSpellPad(
         verticalArrangement = Arrangement.spacedBy(gap),
         modifier = Modifier.testTag("pyramid_spell_pad")
     ) {
-        // Row 1: _ | TOP | _
         Row(
             horizontalArrangement = Arrangement.spacedBy(gap),
             verticalAlignment = Alignment.CenterVertically
@@ -957,7 +639,6 @@ private fun PyramidSpellPad(
                 activeFlick = activeFlick,
                 textScaleFactor = textScaleFactor,
                 onFlickChanged = onFlickChanged,
-                onCastSpell = onCastSpell,
                 neutralGesturePreviewEnabled = neutralGesturePreviewEnabled,
                 isNeutralLiveCombat = isNeutralLiveCombat,
                 onNeutralPreviewRelease = onNeutralPreviewRelease,
@@ -969,59 +650,27 @@ private fun PyramidSpellPad(
             Spacer(modifier = Modifier.size(keyWidth, keyHeight))
         }
 
-        // Row 2 (aligned with legacy bottom edge): LEFT | CENTER | RIGHT
         Row(
             horizontalArrangement = Arrangement.spacedBy(gap),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            PyramidSlotCell(
-                slot = CombatSlot.LEFT,
-                loadout = loadout,
-                frame = frame,
-                activeFlick = activeFlick,
-                textScaleFactor = textScaleFactor,
-                onFlickChanged = onFlickChanged,
-                onCastSpell = onCastSpell,
-                neutralGesturePreviewEnabled = neutralGesturePreviewEnabled,
-                isNeutralLiveCombat = isNeutralLiveCombat,
-                onNeutralPreviewRelease = onNeutralPreviewRelease,
-                onNeutralLiveRelease = onNeutralLiveRelease,
-                liveElements = liveElements,
-                onLiveAbilityRelease = onLiveAbilityRelease,
-                modifier = Modifier.size(keyWidth, keyHeight)
-            )
-            PyramidSlotCell(
-                slot = CombatSlot.CENTER,
-                loadout = loadout,
-                frame = frame,
-                activeFlick = activeFlick,
-                textScaleFactor = textScaleFactor,
-                onFlickChanged = onFlickChanged,
-                onCastSpell = onCastSpell,
-                neutralGesturePreviewEnabled = neutralGesturePreviewEnabled,
-                isNeutralLiveCombat = isNeutralLiveCombat,
-                onNeutralPreviewRelease = onNeutralPreviewRelease,
-                onNeutralLiveRelease = onNeutralLiveRelease,
-                liveElements = liveElements,
-                onLiveAbilityRelease = onLiveAbilityRelease,
-                modifier = Modifier.size(keyWidth, keyHeight)
-            )
-            PyramidSlotCell(
-                slot = CombatSlot.RIGHT,
-                loadout = loadout,
-                frame = frame,
-                activeFlick = activeFlick,
-                textScaleFactor = textScaleFactor,
-                onFlickChanged = onFlickChanged,
-                onCastSpell = onCastSpell,
-                neutralGesturePreviewEnabled = neutralGesturePreviewEnabled,
-                isNeutralLiveCombat = isNeutralLiveCombat,
-                onNeutralPreviewRelease = onNeutralPreviewRelease,
-                onNeutralLiveRelease = onNeutralLiveRelease,
-                liveElements = liveElements,
-                onLiveAbilityRelease = onLiveAbilityRelease,
-                modifier = Modifier.size(keyWidth, keyHeight)
-            )
+            for (slot in listOf(CombatSlot.LEFT, CombatSlot.CENTER, CombatSlot.RIGHT)) {
+                PyramidSlotCell(
+                    slot = slot,
+                    loadout = loadout,
+                    frame = frame,
+                    activeFlick = activeFlick,
+                    textScaleFactor = textScaleFactor,
+                    onFlickChanged = onFlickChanged,
+                    neutralGesturePreviewEnabled = neutralGesturePreviewEnabled,
+                    isNeutralLiveCombat = isNeutralLiveCombat,
+                    onNeutralPreviewRelease = onNeutralPreviewRelease,
+                    onNeutralLiveRelease = onNeutralLiveRelease,
+                    liveElements = liveElements,
+                    onLiveAbilityRelease = onLiveAbilityRelease,
+                    modifier = Modifier.size(keyWidth, keyHeight)
+                )
+            }
         }
     }
 }
@@ -1034,7 +683,6 @@ private fun PyramidSlotCell(
     activeFlick: ActiveFlickState?,
     textScaleFactor: Float,
     onFlickChanged: (ActiveFlickState?) -> Unit,
-    onCastSpell: (ElementType, SpellTier) -> Unit,
     modifier: Modifier = Modifier,
     neutralGesturePreviewEnabled: Boolean = false,
     isNeutralLiveCombat: Boolean = false,
@@ -1050,13 +698,12 @@ private fun PyramidSlotCell(
         Box(modifier = modifier.testTag("combat_slot_${slot.name}")) {
             val isElementLive = element in liveElements
             val isNeutralKey = element == ElementType.NEUTRAL && (neutralGesturePreviewEnabled || isNeutralLiveCombat || isElementLive)
-            CompassElementKey(
+            CombatElementKey(
                 element = element,
                 frame = frame,
                 activeFlick = activeFlick,
                 textScaleFactor = textScaleFactor,
                 onFlickChanged = onFlickChanged,
-                onCastSpell = onCastSpell,
                 modifier = Modifier.fillMaxSize(),
                 gestureKey = slot to element,
                 isNeutralPreview = isNeutralKey && !isNeutralLiveCombat && !isElementLive,
@@ -1131,13 +778,12 @@ internal fun formatComposureBadgeSeconds(remainingSec: Float): String? {
 }
 
 @Composable
-private fun CompassElementKey(
+private fun CombatElementKey(
     element: ElementType,
     frame: GameWorldFrame,
     activeFlick: ActiveFlickState?,
     textScaleFactor: Float,
     onFlickChanged: (ActiveFlickState?) -> Unit,
-    onCastSpell: (ElementType, SpellTier) -> Unit,
     modifier: Modifier = Modifier,
     gestureKey: Any = element,
     isNeutralPreview: Boolean = false,
@@ -1152,7 +798,6 @@ private fun CompassElementKey(
     val isCoolingDown = remainingCd > 0f
     val isUsable = !isCoolingDown
     val isActiveKey = activeFlick?.element == element
-    val strongUnlocked = element in frame.unlockedStrongElements
 
     val fillFraction = if (isCoolingDown) {
         (1f - (remainingCd / totalCd)).coerceIn(0f, 1f)
@@ -1173,8 +818,6 @@ private fun CompassElementKey(
 
     val thresholdPx = with(LocalDensity.current) { 22.dp.toPx() }
     val currentUsable by rememberUpdatedState(isUsable)
-    val currentStrongUnlocked by rememberUpdatedState(strongUnlocked)
-    val currentOnCast by rememberUpdatedState(onCastSpell)
     val currentOnFlickChanged by rememberUpdatedState(onFlickChanged)
     val currentIsNeutralPreview by rememberUpdatedState(isNeutralPreview)
     val currentIsNeutralLive by rememberUpdatedState(isNeutralLive)
@@ -1239,17 +882,10 @@ private fun CompassElementKey(
                             }
                         } else if (currentIsNeutralLive) {
                             if (currentUsable) {
-                                val ability = NeutralGestureMapping.abilityFor(resolvedGesture)
-                                currentOnNeutralLiveRelease(ability)
+                                currentOnNeutralLiveRelease(NeutralGestureMapping.abilityFor(resolvedGesture))
                             }
                         } else if (currentIsNeutralPreview) {
-                            val ability = NeutralGestureMapping.abilityFor(resolvedGesture)
-                            currentOnNeutralPreviewRelease(ability)
-                        } else if (currentUsable) {
-                            val resolvedTier = gestureToLegacyTier(resolvedGesture)
-                            if (resolvedTier != SpellTier.STRONG || currentStrongUnlocked) {
-                                currentOnCast(element, resolvedTier)
-                            }
+                            currentOnNeutralPreviewRelease(NeutralGestureMapping.abilityFor(resolvedGesture))
                         }
                     }
                 }
@@ -1281,7 +917,7 @@ private fun CompassElementKey(
             ) {
                 Icon(
                     imageVector = elementIcon(element),
-                    contentDescription = "${element.displayName} spell compass key",
+                    contentDescription = "${element.displayName} combat key",
                     tint = iconTint,
                     modifier = Modifier.size(20.dp)
                 )
@@ -1313,11 +949,7 @@ private fun CompassElementKey(
                                     "LOCK"
                                 }
                             } else {
-                                when (gestureToLegacyTier(activeGesture)) {
-                                    SpellTier.STRONG -> if (strongUnlocked) "▲ FAR" else "▲ LOCK"
-                                    SpellTier.MEDIUM -> "● MID"
-                                    SpellTier.FAST -> "▼ CLS"
-                                }
+                                element.shortCode
                             }
                         } else {
                             element.shortCode
@@ -1366,137 +998,6 @@ private fun HudIconAction(
                 tint = tint,
                 modifier = Modifier.size(22.dp)
             )
-        }
-    }
-}
-
-@Composable
-private fun VirtualJoystick(
-    accentColor: Color,
-    onVectorChanged: (Vec2) -> Unit,
-    modifier: Modifier = Modifier,
-    inputEnabled: Boolean = true
-) {
-    var knobOffset by remember { mutableStateOf(Offset.Zero) }
-    val currentOnVectorChanged by rememberUpdatedState(onVectorChanged)
-    val currentInputEnabled by rememberUpdatedState(inputEnabled)
-
-    LaunchedEffect(inputEnabled) {
-        if (!inputEnabled) {
-            knobOffset = Offset.Zero
-            currentOnVectorChanged(Vec2.Zero)
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            knobOffset = Offset.Zero
-            currentOnVectorChanged(Vec2.Zero)
-        }
-    }
-
-    Box(
-        modifier = modifier
-            .size(128.dp)
-            .testTag("virtual_joystick")
-            .pointerInput(Unit) {
-                var activePointerId: PointerId? = null
-
-                fun resetJoystick() {
-                    activePointerId = null
-                    knobOffset = Offset.Zero
-                    currentOnVectorChanged(Vec2.Zero)
-                }
-
-                fun applyPointerPos(pos: Offset) {
-                    val center = Offset(size.width / 2f, size.height / 2f)
-                    val maxRadiusPx = (size.width * 0.40f).coerceAtLeast(24f)
-                    val delta = pos - center
-                    val dist = hypot(delta.x, delta.y)
-                    val clamped = if (dist > maxRadiusPx) delta * (maxRadiusPx / dist) else delta
-                    knobOffset = clamped
-
-                    val rawNorm = (dist / maxRadiusPx).coerceIn(0f, 1f)
-                    if (rawNorm < 0.12f || dist < 1f) {
-                        currentOnVectorChanged(Vec2.Zero)
-                    } else {
-                        val scaledMag = ((rawNorm - 0.12f) / 0.58f).coerceIn(0f, 1f)
-                        currentOnVectorChanged(
-                            Vec2((delta.x / dist) * scaledMag, (delta.y / dist) * scaledMag)
-                        )
-                    }
-                }
-
-                try {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent(pass = PointerEventPass.Main)
-                            if (!currentInputEnabled) {
-                                if (activePointerId != null) {
-                                    resetJoystick()
-                                }
-                                continue
-                            }
-
-                            val currentId = activePointerId
-                            if (currentId != null) {
-                                val current = event.changes.firstOrNull { it.id == currentId }
-                                if (current == null || !current.pressed) {
-                                    if (current != null && !current.isConsumed) {
-                                        current.consume()
-                                    }
-                                    resetJoystick()
-                                    // Immediately fall through without awaitAllPointersUp so
-                                    // a back-to-back touch in the same frame reacquires at once.
-                                } else if (current.isConsumed) {
-                                    resetJoystick()
-                                } else {
-                                    current.consume()
-                                    applyPointerPos(current.position)
-                                    continue
-                                }
-                            }
-
-                            val newDown = event.changes.firstOrNull { it.changedToDownIgnoreConsumed() }
-                            if (newDown != null) {
-                                activePointerId = newDown.id
-                                newDown.consume()
-                                applyPointerPos(newDown.position)
-                            }
-                        }
-                    }
-                } finally {
-                    resetJoystick()
-                }
-            }
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val outerR = size.minDimension * 0.44f
-
-            drawCircle(
-                color = ObsidianSurface.copy(alpha = 0.65f),
-                radius = outerR,
-                center = center
-            )
-            drawCircle(
-                color = SlateBorder.copy(alpha = 0.85f),
-                radius = outerR,
-                center = center,
-                style = Stroke(width = 2.5f)
-            )
-
-            val nubCenter = center + knobOffset * 0.72f
-            val nubR = 20f
-            val nubPath = Path().apply {
-                moveTo(nubCenter.x, nubCenter.y - nubR)
-                lineTo(nubCenter.x + nubR, nubCenter.y)
-                lineTo(nubCenter.x, nubCenter.y + nubR)
-                lineTo(nubCenter.x - nubR, nubCenter.y)
-                close()
-            }
-            drawPath(path = nubPath, color = ObsidianElevated)
-            drawPath(path = nubPath, color = accentColor, style = Stroke(width = 2.5f))
         }
     }
 }

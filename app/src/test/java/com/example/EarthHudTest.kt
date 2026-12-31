@@ -9,22 +9,25 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
-import com.example.data.CampaignSave
 import com.example.data.UserSettings
 import com.example.game.CombatLoadout
 import com.example.game.DebugTrainingRoom
 import com.example.game.ElementType
+import com.example.game.FrameTimingSnapshot
 import com.example.game.GameEngine
 import com.example.game.TrainingEncounter
 import com.example.game.Vec2
-import com.example.game.ZoneId
 import com.example.game.combat.CombatKeyGesture
 import com.example.game.combat.EarthAbility
 import com.example.game.combat.TrainingAbilityPreset
+import com.example.game.equipment.EquipmentChangePermission
+import com.example.game.equipment.EquipmentLoadout
 import com.example.game.progression.CharacterStatsCalculator
 import com.example.ui.GameHud
-import com.example.ui.GameModal
-import com.example.ui.GameModalOverlay
+import com.example.ui.TrainingGroundsMenuDialog
+import com.example.ui.rendering.CharacterPresentationMode
+import com.example.ui.rendering.HoodAppearance
+import com.example.ui.rendering.VisualCacheStats
 import com.example.ui.theme.VeiledCompassTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -46,23 +49,14 @@ class EarthHudTest {
         charLevel: Int = 15,
         activateStoneguard: Boolean = false
     ) = GameEngine(
-        initialSave = CampaignSave(currentZoneId = ZoneId.TOWN_HAVEN.name),
         initialDebugTrainingRoomEnabled = true
     ).run {
-        setMoveInput(Vec2(0f, -1f))
-        repeat(120) {
-            tick(0.04f)
-            if (snapshot().zone.id == DebugTrainingRoom.ZONE_ID) {
-                setMoveInput(Vec2.Zero)
-                setTrainingCharacterLevelPreset(charLevel)
-                setTrainingAbilityPreset(preset)
-                if (activateStoneguard) {
-                    castLiveAbility(ElementType.EARTH, CombatKeyGesture.FLICK_DOWN)
-                }
-                return@run snapshot()
-            }
+        setTrainingCharacterLevelPreset(charLevel)
+        setTrainingAbilityPreset(preset)
+        if (activateStoneguard) {
+            castLiveAbility(ElementType.EARTH, CombatKeyGesture.FLICK_DOWN)
         }
-        error("Failed to enter DEBUG_TRAINING")
+        snapshot()
     }
 
     @Test
@@ -73,16 +67,13 @@ class EarthHudTest {
             activateStoneguard = true
         )
         assertTrue(frame.stoneguardTempHp > 0)
-        val save = CampaignSave(currentZoneId = DebugTrainingRoom.ZONE_ID)
 
         composeRule.setContent {
             VeiledCompassTheme {
                 GameHud(
                     frame = frame,
-                    save = save,
                     onMoveInput = {},
                     onSelectElement = {},
-                    onCastSpell = { _, _ -> },
                     onInteract = {},
                     onOpenMenu = {},
                     combatLoadout = frame.effectiveLiveCombatLoadout,
@@ -114,16 +105,13 @@ class EarthHudTest {
     fun hud_earthTrainerPreset_blocksLockedFlickUpGesture() {
         val frame = enterTrainingFrame(preset = TrainingAbilityPreset.EARTH_TRAINER, charLevel = 0)
         val dispatched = mutableListOf<Pair<ElementType, CombatKeyGesture>>()
-        val save = CampaignSave(currentZoneId = DebugTrainingRoom.ZONE_ID)
 
         composeRule.setContent {
             VeiledCompassTheme {
                 GameHud(
                     frame = frame,
-                    save = save,
                     onMoveInput = {},
                     onSelectElement = {},
-                    onCastSpell = { _, _ -> },
                     onInteract = {},
                     onOpenMenu = {},
                     combatLoadout = CombatLoadout.initial().learn(ElementType.EARTH),
@@ -164,29 +152,44 @@ class EarthHudTest {
 
         composeRule.setContent {
             VeiledCompassTheme {
-                GameModalOverlay(
-                    modal = GameModal.TrainingEncounterSelector,
-                    save = CampaignSave(currentZoneId = DebugTrainingRoom.ZONE_ID),
+                TrainingGroundsMenuDialog(
                     userSettings = UserSettings(),
-                    upgradeCostFn = { 20 },
-                    onPurchaseUpgrade = {},
-                    onFastTravel = {},
+                    activeTrainingEncounter = TrainingEncounter.WOLF,
+                    trainingProgression = null,
+                    selectedTrainingCharacterLevel = selectedLevel,
+                    selectedTrainingAbilityPreset = selectedPreset,
+                    earthProgression = null,
+                    debugProgressionSnapshot = null,
+                    frameTimingSnapshot = FrameTimingSnapshot(),
+                    visualCacheStats = VisualCacheStats(),
+                    equipmentLoadout = EquipmentLoadout(),
+                    equipmentPermission = EquipmentChangePermission.ALLOWED,
+                    debugCharacterPresentationMode = CharacterPresentationMode.GEOMETRIC,
+                    debugHoodAppearance = HoodAppearance.HOOD_DOWN,
+                    onSelectTrainingEncounter = {},
+                    onSelectTrainingCharacterLevel = { selectedLevel = it },
+                    onSelectTrainingAbilityPreset = { selectedPreset = it },
+                    onAdvanceEarthProgressionToPeon = {},
+                    onSpawnEarthProgressionPracticeTarget = {},
+                    onSetEarthMaceOwned = {},
+                    onEquipEarthMace = {},
+                    onUnequipWeapon = {},
+                    onSelectDebugCharacterPresentationMode = {},
+                    onSelectDebugHoodAppearance = {},
+                    onSetFrameTimingEnabled = {},
+                    onResetFrameTiming = {},
                     onUpdateSfxVolume = {},
                     onUpdateTextScale = {},
                     onUpdateKitingAutoAim = {},
-                    onResetCampaign = {},
-                    onDismiss = {},
-                    activeTrainingEncounter = TrainingEncounter.WOLF,
-                    selectedTrainingCharacterLevel = selectedLevel,
-                    onSelectTrainingCharacterLevel = { selectedLevel = it },
-                    selectedTrainingAbilityPreset = selectedPreset,
-                    onSelectTrainingAbilityPreset = { selectedPreset = it }
+                    onUpdateVibrationEnabled = {},
+                    onReturnToTitle = {},
+                    onDismiss = {}
                 )
             }
         }
         composeRule.waitForIdle()
 
-        val modalBounds = composeRule.onNodeWithTag("training_encounter_modal").getUnclippedBoundsInRoot()
+        val modalBounds = composeRule.onNodeWithTag("training_menu_dialog").getUnclippedBoundsInRoot()
         for (level in listOf(0, 2, 5, 15, 30, 50)) {
             val bounds = composeRule.onNodeWithTag("training_level_$level").getUnclippedBoundsInRoot()
             assertTrue("Level $level chip clipped horizontally", bounds.right <= modalBounds.right + 1.dp)
@@ -215,37 +218,21 @@ class EarthHudTest {
     @Test
     fun hud_earthPresetTransitions_tapToAllToTapToAll_updatesPermissionsImmediately() {
         val engine = GameEngine(
-            initialSave = CampaignSave(currentZoneId = ZoneId.TOWN_HAVEN.name),
             initialDebugTrainingRoomEnabled = true
         )
-        engine.setMoveInput(Vec2(0f, -1f))
-        var entered = false
-        repeat(120) {
-            if (!entered) {
-                engine.tick(0.04f)
-                if (engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) {
-                    engine.setMoveInput(Vec2.Zero)
-                    entered = true
-                }
-            }
-        }
-        assertTrue("Failed to enter DEBUG_TRAINING", entered)
         engine.setTrainingCharacterLevelPreset(15)
         engine.setTrainingAbilityPreset(TrainingAbilityPreset.EARTH_TRAINER)
 
         val frameState = androidx.compose.runtime.mutableStateOf(engine.snapshot())
         val dispatched = mutableListOf<Pair<ElementType, CombatKeyGesture>>()
-        val save = CampaignSave(currentZoneId = DebugTrainingRoom.ZONE_ID)
 
         composeRule.setContent {
             VeiledCompassTheme {
                 val frame = frameState.value
                 GameHud(
                     frame = frame,
-                    save = save,
                     onMoveInput = {},
                     onSelectElement = {},
-                    onCastSpell = { _, _ -> },
                     onInteract = {},
                     onOpenMenu = {},
                     combatLoadout = frame.effectiveLiveCombatLoadout,
@@ -362,27 +349,44 @@ class EarthHudTest {
 
         composeRule.setContent {
             VeiledCompassTheme {
-                GameModalOverlay(
-                    modal = GameModal.TrainingEncounterSelector,
-                    save = CampaignSave(currentZoneId = DebugTrainingRoom.ZONE_ID),
+                TrainingGroundsMenuDialog(
                     userSettings = UserSettings(),
-                    upgradeCostFn = { 20 },
-                    onPurchaseUpgrade = {},
-                    onFastTravel = {},
+                    activeTrainingEncounter = TrainingEncounter.EARTH_PROGRESSION,
+                    trainingProgression = null,
+                    selectedTrainingCharacterLevel = 1,
+                    selectedTrainingAbilityPreset = TrainingAbilityPreset.EARTH_COMPLETE,
+                    earthProgression = summary,
+                    debugProgressionSnapshot = null,
+                    frameTimingSnapshot = FrameTimingSnapshot(),
+                    visualCacheStats = VisualCacheStats(),
+                    equipmentLoadout = EquipmentLoadout(),
+                    equipmentPermission = EquipmentChangePermission.ALLOWED,
+                    debugCharacterPresentationMode = CharacterPresentationMode.GEOMETRIC,
+                    debugHoodAppearance = HoodAppearance.HOOD_DOWN,
+                    onSelectTrainingEncounter = {},
+                    onSelectTrainingCharacterLevel = {},
+                    onSelectTrainingAbilityPreset = {},
+                    onAdvanceEarthProgressionToPeon = { advanceClicked = true },
+                    onSpawnEarthProgressionPracticeTarget = {},
+                    onSetEarthMaceOwned = {},
+                    onEquipEarthMace = {},
+                    onUnequipWeapon = {},
+                    onSelectDebugCharacterPresentationMode = {},
+                    onSelectDebugHoodAppearance = {},
+                    onSetFrameTimingEnabled = {},
+                    onResetFrameTiming = {},
                     onUpdateSfxVolume = {},
                     onUpdateTextScale = {},
                     onUpdateKitingAutoAim = {},
-                    onResetCampaign = {},
-                    onDismiss = {},
-                    activeTrainingEncounter = TrainingEncounter.EARTH_PROGRESSION,
-                    earthProgression = summary,
-                    onAdvanceEarthProgressionToPeon = { advanceClicked = true }
+                    onUpdateVibrationEnabled = {},
+                    onReturnToTitle = {},
+                    onDismiss = {}
                 )
             }
         }
         composeRule.waitForIdle()
 
-        val modalBounds = composeRule.onNodeWithTag("training_encounter_modal").getUnclippedBoundsInRoot()
+        val modalBounds = composeRule.onNodeWithTag("training_menu_dialog").getUnclippedBoundsInRoot()
         for (enc in listOf(
             TrainingEncounter.EARTH_TRAINER,
             TrainingEncounter.EARTH_PEON,

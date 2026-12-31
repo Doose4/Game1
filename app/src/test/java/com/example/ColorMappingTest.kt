@@ -2,10 +2,10 @@ package com.example
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import com.example.game.DebugTrainingRoom
 import com.example.game.ElementType
 import com.example.game.GamePalette
-import com.example.game.WorldZones
-import com.example.game.ZoneId
+import com.example.game.RoomRegistry
 import com.example.ui.composeColor
 import com.example.ui.theme.AirYellow
 import com.example.ui.theme.BurnishedGold
@@ -81,8 +81,8 @@ class ColorMappingTest {
             assertEquals(element.colorArgb.toInt(), element.composeColor.toArgb())
         }
 
-        ZoneId.entries.forEach { id ->
-            val zone = WorldZones.get(id)
+        (RoomRegistry.allZones + DebugTrainingRoom.createDefinition()).forEach { zone ->
+            val id = zone.id
             listOf(
                 "$id groundBase" to zone.groundBaseColorArgb,
                 "$id groundAccent" to zone.groundAccentColorArgb,

@@ -3,10 +3,9 @@ package com.example
 import com.example.game.DialogueCatalog
 import com.example.game.DialogueCatalogSource
 import com.example.game.DialogueEntry
+import com.example.game.DialogueInteractableRef
 import com.example.game.InteractableType
 import com.example.game.MapDialogueRegistry
-import com.example.game.WorldZones
-import com.example.game.ZoneId
 import com.example.game.content.DialogueCatalogLoader
 import com.example.game.content.DialogueContentLoader
 import com.example.game.content.DialogueValidationException
@@ -17,8 +16,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.io.ByteArrayInputStream
-import java.io.File
-import java.io.FileInputStream
 import java.io.IOException
 
 class DialogueContentLoaderTest {
@@ -28,23 +25,52 @@ class DialogueContentLoaderTest {
         DialogueCatalog.resetToFallback()
     }
 
-    private fun locateDialogueJson(): File {
-        val candidates = listOf(
-            File("app/src/main/assets/content/dialogue.json"),
-            File("src/main/assets/content/dialogue.json")
+    private val fixtureEntries: List<DialogueEntry> = listOf(
+        DialogueEntry(
+            id = "npc_elder",
+            interactableId = "npc_elder",
+            zoneId = "ROOM_HUB",
+            category = InteractableType.ELDER_DIALOGUE,
+            title = "Elder Maren \u2014 Keeper of the Compass",
+            body = "First line.\n\nSecond line.",
+            loreFlagId = null
+        ),
+        DialogueEntry(
+            id = "npc_hermit",
+            interactableId = "npc_hermit",
+            zoneId = "ROOM_CAVE",
+            category = InteractableType.PYRE_HERMIT,
+            title = "Hermit of the Ember",
+            body = "Keep the flame steady.",
+            loreFlagId = "LORE_HERMIT_COUNSEL"
+        ),
+        DialogueEntry(
+            id = "lore_tablet_1",
+            interactableId = "lore_tablet_1",
+            zoneId = "ROOM_SHRINE",
+            category = InteractableType.LORE_TABLET,
+            title = "Inscription of Quiet Breath",
+            body = "Breathe before you strike.",
+            loreFlagId = "LORE_TABLET_1"
         )
-        return candidates.firstOrNull { it.isFile }
-            ?: error("Could not locate app/src/main/assets/content/dialogue.json")
+    )
+
+    private val fixtureRefs: List<DialogueInteractableRef> = fixtureEntries.map {
+        DialogueInteractableRef(
+            zoneId = it.zoneId,
+            interactableId = it.interactableId,
+            category = it.category
+        )
     }
 
     private fun validEntriesJson(): MutableList<String> =
-        DialogueCatalog.builtinEntries.map { entry ->
+        fixtureEntries.map { entry ->
             val loreJson = entry.loreFlagId?.let { "\"${escapeJson(it)}\"" } ?: "null"
             """
             {
               "id": "${escapeJson(entry.id)}",
               "interactableId": "${escapeJson(entry.interactableId)}",
-              "zoneId": "${entry.zoneId}",
+              "zoneId": "${escapeJson(entry.zoneId)}",
               "category": "${entry.category.name}",
               "title": "${escapeJson(entry.title)}",
               "body": "${escapeJson(entry.body)}",
@@ -74,10 +100,11 @@ class DialogueContentLoaderTest {
     private fun expectValidationFailure(
         json: String,
         fileName: String = "dialogue.json",
+        expectedRefs: List<DialogueInteractableRef>? = fixtureRefs,
         block: (DialogueValidationException) -> Unit
     ) {
         try {
-            DialogueContentLoader.loadFromJson(json, fileName)
+            DialogueContentLoader.loadFromJson(json, fileName, expectedRefs)
             fail("Expected DialogueValidationException to be thrown")
         } catch (ex: DialogueValidationException) {
             block(ex)
@@ -85,36 +112,16 @@ class DialogueContentLoaderTest {
     }
 
     @Test
-    fun assetDialogueJson_matchesAll10BuiltinEntriesFieldForField() {
-        val loaded = FileInputStream(locateDialogueJson()).use { stream ->
-            DialogueContentLoader.loadFromStream(stream, "content/dialogue.json")
-        }
-        val builtin = DialogueCatalog.builtinEntries
-
-        assertEquals(10, builtin.size)
-        assertEquals(builtin.size, loaded.size)
-        assertEquals(builtin, loaded)
-
-        // Verify NPC dialogue and lore tablet counts and exact IDs
-        val expectedIds = listOf(
-            "npc_elder",
-            "lore_lair_mirror",
-            "lore_north_1",
-            "lore_castle_4",
-            "lore_east_1",
-            "lore_east_4",
-            "lore_west_1",
-            "npc_hermit",
-            "lore_south_1",
-            "lore_south_4"
+    fun loadFromJson_parsesValidEntriesRoundTrip() {
+        val loaded = DialogueContentLoader.loadFromJson(
+            json = wrapDocument(validEntriesJson()),
+            fileName = "content/dialogue.json",
+            expectedRefs = fixtureRefs
         )
-        assertEquals(expectedIds, loaded.map { it.id })
-
+        assertEquals(fixtureEntries, loaded)
         val elder = loaded.first { it.id == "npc_elder" }
-        assertEquals("Elder Maren \u2014 Keeper of the Compass", elder.title)
         assertTrue(elder.body.contains("\n\n"))
         assertNull(elder.loreFlagId)
-
         val hermit = loaded.first { it.id == "npc_hermit" }
         assertEquals(InteractableType.PYRE_HERMIT, hermit.category)
         assertEquals("LORE_HERMIT_COUNSEL", hermit.loreFlagId)
@@ -135,7 +142,7 @@ class DialogueContentLoaderTest {
         val badType = wrapDocument(
             validEntriesJson().apply {
                 this[0] = this[0].replace(
-                    "\"title\": \"${escapeJson(DialogueCatalog.builtinEntries.first().title)}\"",
+                    "\"title\": \"${escapeJson(fixtureEntries.first().title)}\"",
                     "\"title\": {\"unexpected\": true}"
                 )
             }
@@ -164,18 +171,17 @@ class DialogueContentLoaderTest {
     @Test
     fun loadFromJson_rejectsDuplicateIdsInteractableIdsAndLoreFlags() {
         val duplicateEntries = validEntriesJson()
-        // Duplicate the whole elder entry at slot 1 (losing lore_lair_mirror)
         duplicateEntries[1] = duplicateEntries[0]
         expectValidationFailure(wrapDocument(duplicateEntries)) { ex ->
             assertTrue(ex.errors.any { it.entryId == "npc_elder" && it.field == "id" })
             assertTrue(ex.errors.any { it.entryId == "npc_elder" && it.field == "interactableId" })
-            assertTrue(ex.errors.any { it.entryId == "lore_lair_mirror" && it.field == "interactableId" })
+            assertTrue(ex.errors.any { it.entryId == "npc_hermit" && it.field == "interactableId" })
         }
 
         val duplicateLoreFlags = validEntriesJson()
-        duplicateLoreFlags[2] = duplicateLoreFlags[2].replace("LORE_NORTH_1", "LORE_LAIR_MIRROR")
+        duplicateLoreFlags[2] = duplicateLoreFlags[2].replace("LORE_TABLET_1", "LORE_HERMIT_COUNSEL")
         expectValidationFailure(wrapDocument(duplicateLoreFlags)) { ex ->
-            assertTrue(ex.errors.any { it.entryId == "lore_north_1" && it.field == "loreFlagId" })
+            assertTrue(ex.errors.any { it.entryId == "lore_tablet_1" && it.field == "loreFlagId" })
         }
     }
 
@@ -186,12 +192,11 @@ class DialogueContentLoaderTest {
             .replace("\"interactableId\": \"npc_elder\"", "\"interactableId\": \"hearth_fountain\"")
         expectValidationFailure(wrapDocument(invalidRefEntries)) { ex ->
             assertTrue(ex.errors.any { it.entryId == "npc_elder" && it.field == "interactableId" })
-            assertTrue(ex.errors.any { it.entryId == "npc_elder" && it.field == "interactableId" })
         }
 
         val wrongZoneAndCategory = validEntriesJson()
         wrongZoneAndCategory[0] = wrongZoneAndCategory[0]
-            .replace("\"zoneId\": \"TOWN_HAVEN\"", "\"zoneId\": \"NORTH_1\"")
+            .replace("\"zoneId\": \"ROOM_HUB\"", "\"zoneId\": \"ROOM_OTHER\"")
             .replace("\"category\": \"ELDER_DIALOGUE\"", "\"category\": \"LORE_TABLET\"")
             .replace("\"loreFlagId\": null", "\"loreFlagId\": \"   \"")
         expectValidationFailure(wrapDocument(wrongZoneAndCategory)) { ex ->
@@ -203,29 +208,30 @@ class DialogueContentLoaderTest {
         val blankTitleAndBody = validEntriesJson()
         blankTitleAndBody[2] = blankTitleAndBody[2]
             .replace("Inscription of Quiet Breath", "   ")
-            .replace("\"body\": \"", "\"body\": \"\", \"unusedBody\": \"")
+            .replace("\"body\": \"Breathe before you strike.\"", "\"body\": \"\"")
         expectValidationFailure(wrapDocument(blankTitleAndBody)) { ex ->
-            assertTrue(ex.errors.any { it.entryId == "lore_north_1" && it.field == "title" })
-            assertTrue(ex.errors.any { it.entryId == "lore_north_1" && it.field == "body" })
+            assertTrue(ex.errors.any { it.entryId == "lore_tablet_1" && it.field == "title" })
+            assertTrue(ex.errors.any { it.entryId == "lore_tablet_1" && it.field == "body" })
         }
 
         val missingEntry = validEntriesJson().dropLast(1)
         expectValidationFailure(wrapDocument(missingEntry)) { ex ->
             val err = ex.errors.single()
-            assertEquals("lore_south_4", err.entryId)
+            assertEquals("lore_tablet_1", err.entryId)
             assertEquals("interactableId", err.field)
         }
     }
 
     @Test
-    fun loadIntoCatalogOrFallback_overlaysWorldZonesAndFallsBackOnFailures() {
+    fun loadIntoCatalogOrFallback_installsJsonEntriesAndFallsBackOnFailures() {
         DialogueCatalog.resetToFallback()
         assertEquals(DialogueCatalogSource.BUILTIN_FALLBACK, DialogueCatalog.activeSource)
+        assertTrue(DialogueCatalog.allEntries.isEmpty())
 
         val customJson = wrapDocument(
             validEntriesJson().apply {
                 this[0] = this[0].replace(
-                    "Elder Maren \\u2014 Keeper of the Compass".replace("\\u2014", "\u2014"),
+                    "Elder Maren \u2014 Keeper of the Compass",
                     "Elder Maren — JSON Loaded"
                 )
             }
@@ -234,49 +240,40 @@ class DialogueContentLoaderTest {
         val loadedSource = DialogueCatalogLoader.loadIntoCatalogOrFallback(
             openStream = { ByteArrayInputStream(customJson.toByteArray(Charsets.UTF_8)) },
             fileName = "content/dialogue.json",
+            expectedRefs = fixtureRefs,
             onFallback = { capturedError = it }
         )
         assertNull(capturedError)
         assertEquals(DialogueCatalogSource.ASSET_JSON, loadedSource)
         assertEquals(DialogueCatalogSource.ASSET_JSON, DialogueCatalog.activeSource)
-        val elderNode = WorldZones.get(ZoneId.TOWN_HAVEN).interactables.first { it.id == "npc_elder" }
-        assertEquals("Elder Maren — JSON Loaded", elderNode.dialogueTitle)
+        assertEquals("Elder Maren — JSON Loaded", DialogueCatalog.getByInteractableId("npc_elder").title)
 
-        // IOException triggers safe fallback and restores original WorldZones title
+        // IOException triggers safe fallback and clears active entries
         val ioSource = DialogueCatalogLoader.loadIntoCatalogOrFallback(
             openStream = { throw IOException("Missing dialogue asset") },
             fileName = "content/missing.json",
+            expectedRefs = fixtureRefs,
             onFallback = { capturedError = it }
         )
         assertEquals(DialogueCatalogSource.BUILTIN_FALLBACK, ioSource)
         assertEquals(DialogueCatalogSource.BUILTIN_FALLBACK, DialogueCatalog.activeSource)
         assertTrue(capturedError is IOException)
-        val restoredNode = WorldZones.get(ZoneId.TOWN_HAVEN).interactables.first { it.id == "npc_elder" }
-        assertEquals("Elder Maren \u2014 Keeper of the Compass", restoredNode.dialogueTitle)
-
-        // Real asset file loads cleanly with parity
-        val realSource = DialogueCatalogLoader.loadIntoCatalogOrFallback(
-            openStream = { FileInputStream(locateDialogueJson()) },
-            fileName = "content/dialogue.json"
-        )
-        assertEquals(DialogueCatalogSource.ASSET_JSON, realSource)
-        assertEquals(DialogueCatalog.builtinEntries, DialogueCatalog.allEntries)
+        assertTrue(DialogueCatalog.allEntries.isEmpty())
     }
 
     @Test
     fun mapDialogueRegistry_validatesConstructedEntriesAndLookupApis() {
-        val registry = MapDialogueRegistry(DialogueCatalog.builtinEntries)
-        assertEquals(10, registry.allEntries.size)
+        val registry = MapDialogueRegistry(fixtureEntries, fixtureRefs)
+        assertEquals(3, registry.allEntries.size)
         assertEquals("LORE_HERMIT_COUNSEL", registry.getByInteractableId("npc_hermit").loreFlagId)
-        assertEquals(ZoneId.WEST_4.name, registry.findById("npc_hermit")?.zoneId)
+        assertEquals("ROOM_CAVE", registry.findById("npc_hermit")?.zoneId)
         assertNull(registry.findByInteractableId("nonexistent"))
 
-        val swapped: List<DialogueEntry> = DialogueCatalog.builtinEntries.dropLast(1)
         try {
-            MapDialogueRegistry(swapped)
+            MapDialogueRegistry(fixtureEntries.dropLast(1), fixtureRefs)
             fail("Expected IllegalArgumentException for missing interactable entry")
         } catch (ex: IllegalArgumentException) {
-            assertTrue(ex.message!!.contains("lore_south_4"))
+            assertTrue(ex.message!!.contains("lore_tablet_1"))
         }
     }
 }

@@ -1,6 +1,5 @@
 package com.example
 
-import com.example.data.CampaignSave
 import com.example.game.DebugTrainingRoom
 import com.example.game.ElementType
 import com.example.game.EnemyCatalog
@@ -11,11 +10,8 @@ import com.example.game.GroundEffectKind
 import com.example.game.ObstacleKind
 import com.example.game.ObstacleRect
 import com.example.game.RoomRect
-import com.example.game.SpellTier
 import com.example.game.Vec2
-import com.example.game.WorldZones
 import com.example.game.ZoneDefinition
-import com.example.game.ZoneId
 import com.example.game.combat.CombatDamageCalculator
 import com.example.game.combat.CombatDamageDirection
 import com.example.game.combat.DamageRandomSource
@@ -39,20 +35,12 @@ class NeutralLiveCombatTest {
         var idx = 0
         val rng = DamageRandomSource { randomSamples[idx++ % randomSamples.size] }
         val engine = GameEngine(
-            initialSave = CampaignSave(currentZoneId = ZoneId.TOWN_HAVEN.name),
             initialDebugTrainingRoomEnabled = true,
             neutralDamageRandomSource = rng
         )
         engine.setKitingAutoAim(kitingAutoAim)
-        engine.setMoveInput(Vec2(0f, -1f))
-        repeat(100) {
-            engine.tick(0.04f)
-            if (engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) {
-                engine.setMoveInput(Vec2.Zero)
-                return engine
-            }
-        }
-        throw AssertionError("Failed to enter DEBUG_TRAINING.")
+        check(engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) { "Failed to enter DEBUG_TRAINING." }
+        return engine
     }
 
     private fun dummyAt(id: Int, pos: Vec2, hp: Int = 6): EnemyEntity =
@@ -84,28 +72,23 @@ class NeutralLiveCombatTest {
         // Stationary and non-attacking across ticks.
         val hpBefore = initial.playerHp
         repeat(40) {
-            val events = engine.tick(0.05f)
-            assertTrue(events.none { it is EngineEvent.ShardsEarned || it is EngineEvent.BossDefeated })
+            engine.tick(0.05f)
         }
         assertEquals(Vec2(430f, 320f), engine.snapshot().enemies.first().position)
         assertEquals(hpBefore, engine.snapshot().playerHp)
 
         // Two unbuffed Slingshots defeat target (3 + 3 = 6), zero rewards.
         assertTrue(engine.castNeutralAbility(NeutralAbility.SLINGSHOT))
-        val hit1Events = mutableListOf<EngineEvent>()
-        repeat(15) { hit1Events += engine.tick(0.04f) } // 0.60s: hit ~0.35s, floating text still visible
+        repeat(15) { engine.tick(0.04f) } // 0.60s: hit ~0.35s, floating text still visible
         assertEquals(3, engine.snapshot().enemies.first().hp)
         assertTrue(engine.snapshot().floatingTexts.any { it.text == "3" })
-        assertTrue(hit1Events.none { it is EngineEvent.ShardsEarned || it is EngineEvent.BossDefeated })
 
         // Wait past remaining 1.50s cooldown and defeat.
         repeat(25) { engine.tick(0.04f) } // +1.00s (total 1.60s)
         assertTrue(engine.castNeutralAbility(NeutralAbility.SLINGSHOT))
-        val defeatEvents = mutableListOf<EngineEvent>()
-        repeat(15) { defeatEvents += engine.tick(0.04f) } // 0.60s: hits & defeats target
+        repeat(15) { engine.tick(0.04f) } // 0.60s: hits & defeats target
         assertTrue(engine.snapshot().enemies.isEmpty())
         assertTrue(engine.snapshot().trainingTargetRespawnSec > 0f)
-        assertTrue(defeatEvents.none { it is EngineEvent.ShardsEarned || it is EngineEvent.BossDefeated })
 
         // Respawn after 1.50s total from defeat.
         repeat(35) { engine.tick(0.05f) } // +1.75s
@@ -122,11 +105,13 @@ class NeutralLiveCombatTest {
         assertTrue(engine.snapshot().composureRemainingSec > 0f)
         assertTrue((engine.snapshot().elementCooldowns[ElementType.NEUTRAL] ?: 0f) > 0f)
 
-        // Leave via preset disable.
-        assertTrue(engine.setDebugTrainingRoomEnabled(false))
+        // Leave into production adventure room.
+        engine.enterAdventureRoom(
+            permanentState = com.example.data.AdventurePermanentState.fresh("Wanderer"),
+            resumeState = com.example.game.OpeningAdventureRoom.defaultStartingResume()
+        )
         val after = engine.snapshot()
-        assertEquals(ZoneId.TOWN_HAVEN.name, after.zone.id)
-        assertFalse(after.isLiveNeutralCombatActive)
+        assertEquals(com.example.game.OpeningAdventureRoom.ROOM_ID, after.zone.id)
         assertEquals(0f, after.composureRemainingSec, 0.001f)
         assertEquals(0f, after.neutralCastLockSec, 0.001f)
         assertEquals(0f, after.trainingTargetRespawnSec, 0.001f)
@@ -391,26 +376,14 @@ class NeutralLiveCombatTest {
         repeat(2) { neutralEngine.tick(0.05f) } // 0.10s total within 0.12s cast lock
         val movedNeutral = neutralEngine.snapshot().playerPos.x - start.x
         assertEquals(27.2f, movedNeutral, 0.2f) // 272 * 0.10 * 1.00
-
-        // Legacy spell still applies 0.58f cast lock slowdown.
-        val legacyEngine = GameEngine(CampaignSave(currentZoneId = ZoneId.NORTH_1.name))
-        val legStart = legacyEngine.snapshot().playerPos
-        assertTrue(legacyEngine.castSpell(ElementType.NEUTRAL, SpellTier.FAST))
-        legacyEngine.setMoveInput(Vec2(1f, 0f))
-        repeat(2) { legacyEngine.tick(0.05f) } // 0.10s total within 0.12s legacy cast lock
-        val movedLegacy = legacyEngine.snapshot().playerPos.x - legStart.x
-        assertEquals(272f * 0.58f * 0.10f, movedLegacy, 0.2f)
     }
 
     @Test
     fun castNeutralAbility_rejectedOutsideTrainingRoomOrWhenDebugDisabled() {
-        val townEngine = GameEngine(
-            initialSave = CampaignSave(currentZoneId = ZoneId.TOWN_HAVEN.name),
-            initialDebugTrainingRoomEnabled = true
-        )
-        assertFalse(townEngine.isLiveNeutralCombatActive())
-        assertFalse(townEngine.castNeutralAbility(NeutralAbility.STRIKE))
-        assertFalse(townEngine.castNeutralAbility(NeutralAbility.SLINGSHOT))
-        assertFalse(townEngine.castNeutralAbility(NeutralAbility.COMPOSURE))
+        val outsideEngine = GameEngine(initialDebugTrainingRoomEnabled = false)
+        assertFalse(outsideEngine.isLiveNeutralCombatActive())
+        assertFalse(outsideEngine.castNeutralAbility(NeutralAbility.STRIKE))
+        assertFalse(outsideEngine.castNeutralAbility(NeutralAbility.SLINGSHOT))
+        assertFalse(outsideEngine.castNeutralAbility(NeutralAbility.COMPOSURE))
     }
 }

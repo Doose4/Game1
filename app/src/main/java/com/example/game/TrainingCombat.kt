@@ -310,7 +310,6 @@ object TrainingCombat {
         phaseTimer = 0f,
         attackCooldown = initialDelaySec,
         targetPos = position,
-        archetype = null,
         element = ElementType.NEUTRAL,
         radius = spec.radius,
         isMiniBoss = false,

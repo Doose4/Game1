@@ -6,7 +6,7 @@ import com.example.game.DialogueEntry
 import com.example.game.DialogueInteractableRef
 import com.example.game.InteractableType
 import com.example.game.MapDialogueRegistry
-import com.example.game.WorldZones
+import com.example.game.ZoneIdRules
 import com.squareup.moshi.JsonDataException
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -99,7 +99,7 @@ object DialogueContentLoader {
     fun loadFromStream(
         inputStream: InputStream,
         fileName: String = DEFAULT_DIALOGUE_FILE,
-        expectedRefs: List<DialogueInteractableRef>? = WorldZones.dialogueInteractableRefs()
+        expectedRefs: List<DialogueInteractableRef>? = emptyList()
     ): List<DialogueEntry> {
         val json = try {
             inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -121,7 +121,7 @@ object DialogueContentLoader {
     fun loadFromJson(
         json: String,
         fileName: String = DEFAULT_DIALOGUE_FILE,
-        expectedRefs: List<DialogueInteractableRef>? = WorldZones.dialogueInteractableRefs()
+        expectedRefs: List<DialogueInteractableRef>? = emptyList()
     ): List<DialogueEntry> {
         if (json.isBlank()) {
             throw DialogueValidationException(
@@ -184,7 +184,7 @@ object DialogueContentValidator {
     fun validateAndConvert(
         fileDto: DialogueFileDto,
         fileName: String = DialogueContentLoader.DEFAULT_DIALOGUE_FILE,
-        expectedRefs: List<DialogueInteractableRef>? = WorldZones.dialogueInteractableRefs()
+        expectedRefs: List<DialogueInteractableRef>? = emptyList()
     ): List<DialogueEntry> {
         val errors = mutableListOf<DialogueValidationError>()
 
@@ -301,12 +301,12 @@ object DialogueContentValidator {
                     )
                     null
                 }
-                !WorldZones.isValidZoneIdFormat(trimmedZoneId) -> {
+                !ZoneIdRules.isValidZoneIdFormat(trimmedZoneId) -> {
                     errors += DialogueValidationError(
                         file = fileName,
                         entryId = entryLabel,
                         field = "zoneId",
-                        message = "Invalid zoneId '$trimmedZoneId' (allowed pattern: ${WorldZones.ZONE_ID_PATTERN.pattern})."
+                        message = "Invalid zoneId '$trimmedZoneId' (allowed pattern: ${ZoneIdRules.ZONE_ID_PATTERN.pattern})."
                     )
                     null
                 }
@@ -469,7 +469,7 @@ object DialogueCatalogLoader {
     fun loadIntoCatalogOrFallback(
         openStream: () -> InputStream,
         fileName: String = DialogueContentLoader.DEFAULT_DIALOGUE_FILE,
-        expectedRefs: List<DialogueInteractableRef> = WorldZones.dialogueInteractableRefs(),
+        expectedRefs: List<DialogueInteractableRef> = emptyList(),
         onFallback: ((Exception) -> Unit)? = null
     ): DialogueCatalogSource {
         return try {

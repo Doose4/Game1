@@ -7,24 +7,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.hasScrollToNodeAction
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.example.audio.HapticEffect
 import com.example.audio.HapticPlayer
-import com.example.data.CampaignSave
 import com.example.data.HudTextScale
 import com.example.data.UserSettings
 import com.example.data.UserSettingsStore
 import com.example.game.DebugCharacterProgressionSnapshot
 import com.example.game.FrameTimingSnapshot
-import com.example.ui.GameModal
-import com.example.ui.GameModalOverlay
-import com.example.ui.MenuTab
+import com.example.game.TrainingEncounter
+import com.example.game.combat.TrainingAbilityPreset
+import com.example.game.equipment.EquipmentChangePermission
+import com.example.game.equipment.EquipmentLoadout
+import com.example.ui.TrainingGroundsMenuDialog
+import com.example.ui.rendering.CharacterPresentationMode
+import com.example.ui.rendering.HoodAppearance
+import com.example.ui.rendering.VisualCacheStats
 import com.example.ui.theme.VeiledCompassTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -77,22 +79,16 @@ class GateA26SettingsUiTest {
 
         composeRule.setContent {
             VeiledCompassTheme {
-                GameModalOverlay(
-                    modal = GameModal.Menu(initialTab = MenuTab.SETTINGS),
-                    save = CampaignSave(),
+                TrainingGroundsMenuDialog(
                     userSettings = UserSettings(
                         textScale = scale,
                         vibrationEnabled = vibration
                     ),
-                    upgradeCostFn = { 20 },
-                    onPurchaseUpgrade = {},
-                    onFastTravel = {},
-                    onUpdateSfxVolume = {},
-                    onUpdateTextScale = { scale = it },
-                    onUpdateKitingAutoAim = {},
-                    onUpdateVibrationEnabled = { vibration = it },
-                    onResetCampaign = {},
-                    onDismiss = {},
+                    activeTrainingEncounter = TrainingEncounter.TRAINING_TARGET,
+                    trainingProgression = null,
+                    selectedTrainingCharacterLevel = 1,
+                    selectedTrainingAbilityPreset = TrainingAbilityPreset.NEUTRAL_ONLY,
+                    earthProgression = null,
                     debugProgressionSnapshot = sampleStats,
                     frameTimingSnapshot = FrameTimingSnapshot(
                         isEnabled = timingEnabled,
@@ -101,41 +97,54 @@ class GateA26SettingsUiTest {
                         worstFrameMs = 24.5f,
                         lastFrameMs = 8.1f
                     ),
+                    visualCacheStats = VisualCacheStats(),
+                    equipmentLoadout = EquipmentLoadout(),
+                    equipmentPermission = EquipmentChangePermission.ALLOWED,
+                    debugCharacterPresentationMode = CharacterPresentationMode.GEOMETRIC,
+                    debugHoodAppearance = HoodAppearance.HOOD_DOWN,
+                    onSelectTrainingEncounter = {},
+                    onSelectTrainingCharacterLevel = {},
+                    onSelectTrainingAbilityPreset = {},
+                    onAdvanceEarthProgressionToPeon = {},
+                    onSpawnEarthProgressionPracticeTarget = {},
+                    onSetEarthMaceOwned = {},
+                    onEquipEarthMace = {},
+                    onUnequipWeapon = {},
+                    onSelectDebugCharacterPresentationMode = {},
+                    onSelectDebugHoodAppearance = {},
                     onSetFrameTimingEnabled = { timingEnabled = it },
-                    onResetFrameTiming = { resets++ }
+                    onResetFrameTiming = { resets++ },
+                    onUpdateSfxVolume = {},
+                    onUpdateTextScale = { scale = it },
+                    onUpdateKitingAutoAim = {},
+                    onUpdateVibrationEnabled = { vibration = it },
+                    onReturnToTitle = {},
+                    onDismiss = {}
                 )
             }
         }
 
-        val list = composeRule.onNode(hasScrollToNodeAction())
-
-        list.performScrollToNode(hasTestTag("vibration_switch"))
-        composeRule.onNodeWithTag("vibration_switch").assertIsDisplayed().assertIsOn()
+        composeRule.onNodeWithTag("vibration_switch").performScrollTo().assertIsDisplayed().assertIsOn()
         composeRule.onNodeWithTag("vibration_switch").performClick()
         composeRule.waitForIdle()
         assertFalse(vibration)
         composeRule.onNodeWithTag("vibration_switch").assertIsOff()
 
-        list.performScrollToNode(hasTestTag("debug_progression_stats_card"))
-        composeRule.onNodeWithTag("debug_progression_stats_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("debug_raw_training_line").assertIsDisplayed()
+        composeRule.onNodeWithTag("debug_progression_stats_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("debug_raw_training_line").performScrollTo().assertIsDisplayed()
 
-        list.performScrollToNode(hasTestTag("debug_frame_timing_card"))
-        composeRule.onNodeWithTag("debug_frame_timing_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("frame_timing_switch").assertIsOff().performClick()
+        composeRule.onNodeWithTag("debug_frame_timing_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("frame_timing_switch").performScrollTo().assertIsOff().performClick()
         composeRule.waitForIdle()
         assertTrue(timingEnabled)
-        list.performScrollToNode(hasTestTag("frame_timing_reset_button"))
-        composeRule.onNodeWithTag("frame_timing_reset_button").performClick()
+        composeRule.onNodeWithTag("frame_timing_reset_button").performScrollTo().performClick()
         assertEquals(1, resets)
 
         // Verify LARGE text scale keeps cards displayed cleanly.
         composeRule.runOnIdle { scale = HudTextScale.LARGE }
         composeRule.waitForIdle()
-        list.performScrollToNode(hasTestTag("debug_progression_stats_card"))
-        composeRule.onNodeWithTag("debug_progression_stats_card").assertIsDisplayed()
-        list.performScrollToNode(hasTestTag("debug_frame_timing_card"))
-        composeRule.onNodeWithTag("debug_frame_timing_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("debug_progression_stats_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("debug_frame_timing_card").performScrollTo().assertIsDisplayed()
     }
 
     @Test

@@ -50,7 +50,6 @@ import com.example.game.ProjectileVisual
 import com.example.game.RoomRect
 import com.example.game.Vec2
 import com.example.game.ZoneDefinition
-import com.example.game.ZoneId
 import com.example.ui.rendering.CachedVisualAsset
 import com.example.ui.rendering.CharacterAnimState
 import com.example.ui.rendering.CharacterAssetRegistry
@@ -320,17 +319,6 @@ fun WorldCanvas(
     val cachedObstaclePlacements = remember(frame.zone.id, resolvedObstacleSpecs, assetLoadGeneration, cacheEvictionEpoch) {
         Array<SpritePlacement?>(resolvedObstacleSpecs.size) { null }
     }
-    val finalSanctumRadialBrush = remember(frame.zone.id) {
-        if (frame.zone.id == ZoneId.FINAL_SANCTUM.name) {
-            Brush.radialGradient(
-                colors = listOf(Color(0xFF332054).copy(alpha = 0.48f), Color.Transparent),
-                center = Offset(460f, 540f),
-                radius = 360f
-            )
-        } else {
-            null
-        }
-    }
     val lastPlayerCardinal = remember { arrayOf(FacingCardinal.SOUTH) }
     val visibleWalkableRects = remember { ArrayList<RoomRect>(8) }
     val depthSprites = remember { ArrayList<DepthSprite>(64) }
@@ -495,16 +483,6 @@ fun WorldCanvas(
                 }
             }
 
-            if (finalSanctumRadialBrush != null &&
-                isRectVisibleInWorld(100f, 180f, 720f, 720f, viewport)
-            ) {
-                drawCircle(
-                    brush = finalSanctumRadialBrush,
-                    radius = 360f,
-                    center = Offset(460f, 540f)
-                )
-            }
-
             // 2. Ambient particles on ground plane
             for (pt in frame.ambientParticles) {
                 if (!isParticleVisible(pt, viewport)) continue
@@ -547,11 +525,7 @@ fun WorldCanvas(
             for (node in frame.zone.interactables) {
                 if (!isInteractableFloorVisible(node, viewport)) continue
                 val center = Offset(node.position.x, node.position.y)
-                val ringColor = if (node.type == InteractableType.MIRROR_PORTAL) {
-                    if (frame.unlockedSigilsCount >= 4) BurnishedGold else Color(0xFF4B5563)
-                } else {
-                    node.accentColorArgb.toComposeColor()
-                }
+                val ringColor = node.accentColorArgb.toComposeColor()
                 drawCircle(
                     color = ringColor.copy(alpha = 0.16f),
                     radius = node.radius,
@@ -693,28 +667,15 @@ fun WorldCanvas(
                     frame.tappedEntityId == node.id
                 if (showLabel) {
                     val anchor = Offset(node.position.x, node.position.y * OBLIQUE_Y_SCALE)
-                    if (node.type == InteractableType.MIRROR_PORTAL) {
-                        val labelCenter = anchor + Offset(0f, -64f)
-                        if (!isLabelVisible(labelCenter.x, labelCenter.y, 120f, 20f * textScaleFactor, viewport)) continue
-                        val unlocked = frame.unlockedSigilsCount >= 4
-                        drawLabel(
-                            textMeasurer = textMeasurer,
-                            text = if (unlocked) "Mirror Portal (OPEN)" else "Portal (${frame.unlockedSigilsCount}/4 Sigils)",
-                            center = labelCenter,
-                            color = if (unlocked) BurnishedGold else ParchmentInk,
-                            style = labelStyle
-                        )
-                    } else {
-                        val labelCenter = anchor + Offset(0f, -46f)
-                        if (!isLabelVisible(labelCenter.x, labelCenter.y, 120f, 20f * textScaleFactor, viewport)) continue
-                        drawLabel(
-                            textMeasurer = textMeasurer,
-                            text = node.label,
-                            center = labelCenter,
-                            color = ParchmentInk,
-                            style = labelStyle
-                        )
-                    }
+                    val labelCenter = anchor + Offset(0f, -46f)
+                    if (!isLabelVisible(labelCenter.x, labelCenter.y, 120f, 20f * textScaleFactor, viewport)) continue
+                    drawLabel(
+                        textMeasurer = textMeasurer,
+                        text = node.label,
+                        center = labelCenter,
+                        color = ParchmentInk,
+                        style = labelStyle
+                    )
                 }
             }
 
@@ -735,13 +696,6 @@ fun WorldCanvas(
     }
 }
 
-private val MIRROR_PORTAL_CARDINAL_PIPS = listOf(
-    Triple(ElementType.AIR, Offset(0f, -52f), AirYellow),
-    Triple(ElementType.WATER, Offset(32f, -22f), WaterBlue),
-    Triple(ElementType.FIRE, Offset(-32f, -22f), FireRed),
-    Triple(ElementType.EARTH, Offset(0f, 8f), EarthGreen)
-)
-
 private fun DrawScope.drawInteractableOblique(
     node: InteractableNode,
     anchor: Offset,
@@ -753,16 +707,11 @@ private fun DrawScope.drawInteractableOblique(
 ) {
     when (node.type) {
         InteractableType.MIRROR_PORTAL -> {
-            val unlocked = frame.unlockedSigilsCount >= 4
-            val portalColor = if (unlocked) BurnishedGold else Color(0xFF4B5563)
-
-            // Shadow plinth on floor
             drawOval(
                 color = Color.Black.copy(alpha = 0.50f),
                 topLeft = anchor + Offset(-32f, -6f),
                 size = Size(64f, 20f)
             )
-            // Upright stone archway
             val archW = 48f
             val archH = 54f
             archOuterPath.reset()
@@ -774,9 +723,7 @@ private fun DrawScope.drawInteractableOblique(
                 close()
             }
             drawPath(archOuterPath, color = ObsidianVoid)
-            drawPath(archOuterPath, color = portalColor, style = Stroke(width = if (unlocked) 3.4f else 2.2f))
-
-            // Inner mirror surface
+            drawPath(archOuterPath, color = Color(0xFF4B5563), style = Stroke(width = 2.2f))
             val innerW = 30f
             val innerH = 38f
             archInnerPath.reset()
@@ -787,38 +734,7 @@ private fun DrawScope.drawInteractableOblique(
                 lineTo(anchor.x + innerW / 2f, anchor.y)
                 close()
             }
-            drawPath(
-                archInnerPath,
-                color = if (unlocked) BurnishedGold.copy(alpha = 0.34f) else Color(0xFF1F2433)
-            )
-            if (unlocked) {
-                drawDiamond(
-                    center = anchor + Offset(0f, -20f),
-                    radius = 11f,
-                    color = BurnishedGold.copy(alpha = 0.85f),
-                    scratchPath = diamondPath
-                )
-            }
-
-            // 4 element-specific cardinal sigil lights orbiting the archway
-            MIRROR_PORTAL_CARDINAL_PIPS.forEach { (elem, off, pipColor) ->
-                val lit = elem in frame.unlockedSigilElements
-                drawDiamond(
-                    center = anchor + off,
-                    radius = if (lit) 6.2f else 4.5f,
-                    color = if (lit) pipColor else Color(0xFF374151),
-                    scratchPath = diamondPath
-                )
-                if (lit) {
-                    drawDiamondOutline(
-                        center = anchor + off,
-                        radius = 7.8f,
-                        color = Color.White.copy(alpha = 0.78f),
-                        strokeWidth = 1.4f,
-                        scratchPath = diamondPath
-                    )
-                }
-            }
+            drawPath(archInnerPath, color = Color(0xFF1F2433))
         }
 
         InteractableType.ELDER_DIALOGUE,
@@ -1117,22 +1033,6 @@ private fun DrawScope.drawPlayerOblique(
         topLeft = anchor + Offset(-19f, -6f),
         size = Size(38f, 14f)
     )
-    if (frame.hasteRemainingSec > 0f) {
-        drawOval(
-            color = WaterBlue.copy(alpha = 0.70f),
-            topLeft = anchor + Offset(-27f, -20f),
-            size = Size(54f, 40f),
-            style = Stroke(width = 2.2f)
-        )
-    }
-    if (frame.wardRemainingSec > 0f) {
-        drawOval(
-            color = EarthGreen.copy(alpha = 0.90f),
-            topLeft = anchor + Offset(-30f, -22f),
-            size = Size(60f, 44f),
-            style = Stroke(width = 2.8f)
-        )
-    }
     if (frame.composureRemainingSec > 0f) {
         drawOval(
             color = NeutralGrayReadyBorder.copy(alpha = 0.85f),
@@ -1516,7 +1416,7 @@ private fun DrawScope.drawObstacleOblique(
 private fun DrawScope.drawGroundEffect(eff: GroundEffectEntity, center: Offset) {
     val progress = (1f - (eff.remainingSec / eff.totalSec).coerceIn(0f, 1f))
     when (eff.kind) {
-        GroundEffectKind.SPELL_TELEGRAPH -> {
+        GroundEffectKind.TELEGRAPH -> {
             val baseColor = if (eff.fromPlayer) eff.element.composeColor else CrimsonDanger
             drawCircle(
                 color = baseColor.copy(alpha = 0.14f),
@@ -1609,11 +1509,7 @@ private fun DrawScope.drawGroundEffect(eff: GroundEffectEntity, center: Offset) 
             )
         }
 
-        GroundEffectKind.SCORCH_ZONE,
-        GroundEffectKind.LAIR_STAGNATION,
-        GroundEffectKind.LAIR_UNDERTOW,
-        GroundEffectKind.LAIR_OBSESSION,
-        GroundEffectKind.LAIR_TYRANNY -> {
+        GroundEffectKind.SCORCH_ZONE -> {
             val alpha = (eff.remainingSec / eff.totalSec).coerceIn(0.15f, 0.85f)
             drawCircle(
                 color = eff.element.composeColor.copy(alpha = 0.16f * alpha),

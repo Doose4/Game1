@@ -6,13 +6,11 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
-import com.example.data.CampaignSave
 import com.example.game.CombatLoadout
 import com.example.game.DebugTrainingRoom
 import com.example.game.ElementType
 import com.example.game.GameEngine
 import com.example.game.Vec2
-import com.example.game.ZoneId
 import com.example.game.combat.CombatKeyGesture
 import com.example.game.combat.LiveAbilityCooldownCalculator
 import com.example.game.combat.NeutralAbility
@@ -37,18 +35,10 @@ class LiveMultiElementFoundationTest {
 
     private fun enterTrainingEngine(): GameEngine {
         val engine = GameEngine(
-            initialSave = CampaignSave(currentZoneId = ZoneId.TOWN_HAVEN.name),
             initialDebugTrainingRoomEnabled = true
         )
-        engine.setMoveInput(Vec2(0f, -1f))
-        repeat(120) {
-            engine.tick(0.04f)
-            if (engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) {
-                engine.setMoveInput(Vec2.Zero)
-                return engine
-            }
-        }
-        error("Failed to enter DEBUG_TRAINING")
+        check(engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) { "Failed to enter DEBUG_TRAINING" }
+        return engine
     }
 
     @Test
@@ -180,10 +170,8 @@ class LiveMultiElementFoundationTest {
             VeiledCompassTheme {
                 GameHud(
                     frame = frame,
-                    save = CampaignSave(),
                     onMoveInput = {},
                     onSelectElement = {},
-                    onCastSpell = { _, _ -> },
                     onInteract = {},
                     onOpenMenu = {},
                     combatLoadout = loadout,
@@ -230,10 +218,8 @@ class LiveMultiElementFoundationTest {
             VeiledCompassTheme {
                 GameHud(
                     frame = frame,
-                    save = CampaignSave(),
                     onMoveInput = { moveEvents += it },
                     onSelectElement = {},
-                    onCastSpell = { _, _ -> },
                     onInteract = {},
                     onOpenMenu = {},
                     combatLoadout = CombatLoadout.initial(),

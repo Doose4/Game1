@@ -5,8 +5,6 @@ import com.example.game.ObstacleKind
 import com.example.game.ObstacleRect
 import com.example.game.RoomRect
 import javax.imageio.ImageIO
-import com.example.game.WorldZones
-import com.example.game.ZoneId
 import com.example.ui.computeTempEarthBoulderPlacement
 import com.example.ui.loadTempEarthBoulderBitmap
 import com.example.ui.shouldUseTempEarthBoulderForObstacle
@@ -30,40 +28,40 @@ class TempEarthBoulderTest {
 
     @Test
     fun experimentalBoulder_targetsOnlyLeftPillarInSouth2DebugBuilds() {
-        assertTrue(shouldUseTempEarthBoulderInZone(ZoneId.SOUTH_2.name, isDebugBuild = true, experimentEnabled = true))
-        assertTrue(shouldUseTempEarthBoulderForObstacle(ZoneId.SOUTH_2.name, leftPillar, isDebugBuild = true, experimentEnabled = true))
+        assertTrue(shouldUseTempEarthBoulderInZone("SOUTH_2", isDebugBuild = true, experimentEnabled = true))
+        assertTrue(shouldUseTempEarthBoulderForObstacle("SOUTH_2", leftPillar, isDebugBuild = true, experimentEnabled = true))
 
         // Right pillar must stay unchanged for visual comparison
-        assertFalse(shouldUseTempEarthBoulderForObstacle(ZoneId.SOUTH_2.name, rightPillar, isDebugBuild = true, experimentEnabled = true))
+        assertFalse(shouldUseTempEarthBoulderForObstacle("SOUTH_2", rightPillar, isDebugBuild = true, experimentEnabled = true))
 
         // Unrelated obstacle kinds at identical coordinates must not match
         val wrongKind = leftPillar.copy(kind = ObstacleKind.OBSIDIAN_SPIRE)
-        assertFalse(shouldUseTempEarthBoulderForObstacle(ZoneId.SOUTH_2.name, wrongKind, isDebugBuild = true, experimentEnabled = true))
+        assertFalse(shouldUseTempEarthBoulderForObstacle("SOUTH_2", wrongKind, isDebugBuild = true, experimentEnabled = true))
 
         // Slightly different coordinates must not match
         val shifted = leftPillar.copy(x = 251f)
-        assertFalse(shouldUseTempEarthBoulderForObstacle(ZoneId.SOUTH_2.name, shifted, isDebugBuild = true, experimentEnabled = true))
+        assertFalse(shouldUseTempEarthBoulderForObstacle("SOUTH_2", shifted, isDebugBuild = true, experimentEnabled = true))
 
         // Other zones must never use the override
         for (zoneId in listOf(
-            ZoneId.TOWN_HAVEN.name,
-            ZoneId.SOUTH_1.name,
-            ZoneId.SOUTH_3.name,
-            ZoneId.SOUTH_4.name,
-            ZoneId.NORTH_1.name,
-            ZoneId.EAST_1.name,
-            ZoneId.WEST_1.name,
-            ZoneId.FINAL_SANCTUM.name
+            "TOWN_HAVEN",
+            "SOUTH_1",
+            "SOUTH_3",
+            "SOUTH_4",
+            "13.1.01",
+            "EAST_1",
+            "WEST_1",
+            "FINAL_SANCTUM"
         )) {
             assertFalse(shouldUseTempEarthBoulderInZone(zoneId, isDebugBuild = true, experimentEnabled = true))
             assertFalse(shouldUseTempEarthBoulderForObstacle(zoneId, leftPillar, isDebugBuild = true, experimentEnabled = true))
         }
 
         // Release builds and disabled experiment must fall back to primitive obstacle rendering
-        assertFalse(shouldUseTempEarthBoulderInZone(ZoneId.SOUTH_2.name, isDebugBuild = false, experimentEnabled = true))
-        assertFalse(shouldUseTempEarthBoulderForObstacle(ZoneId.SOUTH_2.name, leftPillar, isDebugBuild = false, experimentEnabled = true))
-        assertFalse(shouldUseTempEarthBoulderInZone(ZoneId.SOUTH_2.name, isDebugBuild = true, experimentEnabled = false))
-        assertFalse(shouldUseTempEarthBoulderForObstacle(ZoneId.SOUTH_2.name, leftPillar, isDebugBuild = true, experimentEnabled = false))
+        assertFalse(shouldUseTempEarthBoulderInZone("SOUTH_2", isDebugBuild = false, experimentEnabled = true))
+        assertFalse(shouldUseTempEarthBoulderForObstacle("SOUTH_2", leftPillar, isDebugBuild = false, experimentEnabled = true))
+        assertFalse(shouldUseTempEarthBoulderInZone("SOUTH_2", isDebugBuild = true, experimentEnabled = false))
+        assertFalse(shouldUseTempEarthBoulderForObstacle("SOUTH_2", leftPillar, isDebugBuild = true, experimentEnabled = false))
     }
 
     @Test
@@ -150,20 +148,4 @@ class TempEarthBoulderTest {
         assertEquals(256, imageBitmap.height)
     }
 
-    @Test
-    fun south2CollisionGeometryAndObstacles_remainUnchanged() {
-        val south2 = WorldZones.get(ZoneId.SOUTH_2)
-        assertEquals(
-            listOf(
-                RoomRect(200f, 70f, 460f, 270f),
-                RoomRect(330f, 300f, 200f, 240f),
-                RoomRect(140f, 500f, 580f, 370f)
-            ),
-            south2.walkableRects
-        )
-        assertEquals(
-            listOf(leftPillar, rightPillar),
-            south2.obstacles
-        )
-    }
 }

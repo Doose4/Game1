@@ -1,8 +1,5 @@
 package com.example
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -27,11 +24,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,28 +43,25 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.audio.HapticFeedbackManager
 import com.example.audio.SoundFxManager
-import com.example.billing.PlayBillingManager
-import com.example.data.AndroidDialogueCatalogLoader
-import com.example.data.AndroidEnemyCatalogLoader
-import com.example.data.AndroidSpellCatalogLoader
-import com.example.data.AndroidZoneCatalogLoader
-import com.example.data.RoomCampaignRepository
+import com.example.data.RoomAdventureRepository
 import com.example.data.UserSettingsStore
 import com.example.data.VeiledCompassDatabase
-import com.example.game.ElementType
-import com.example.game.adventure.AdventureSessionController
-import com.example.ui.CampaignLoadState
-import com.example.ui.DebugAdventureProofHolder
-import com.example.ui.DebugAdventureProofOverlay
+import com.example.game.adventure.OverwriteConfirmationStep
+import com.example.game.adventure.SaveIndicatorState
+import com.example.ui.AdventurePauseMenuDialog
+import com.example.ui.AppLoadState
+import com.example.ui.AppScreenMode
+import com.example.ui.DebugToolsHost
+import com.example.ui.ExplicitResumeOverlay
 import com.example.ui.GameHud
-import com.example.ui.GameModalOverlay
 import com.example.ui.GameViewModel
+import com.example.ui.OverwriteConfirmationDialog
+import com.example.ui.SaveFailureRecoveryBanner
+import com.example.ui.SaveIndicatorBadge
 import com.example.ui.TitleScreen
+import com.example.ui.TitleSettingsDialog
+import com.example.ui.UnsavedQuitWarningDialog
 import com.example.ui.WorldCanvas
-import com.example.ui.defaultCombatPadPreset
-import com.example.ui.isDebugTrainingRoomEnabled
-import com.example.ui.resolveActiveCombatPadPreset
-import com.example.ui.resolveSelectedElementForLoadout
 import com.example.ui.rendering.CharacterPresentationMode
 import com.example.ui.rendering.HoodAppearance
 import com.example.ui.rendering.VisualCacheStats
@@ -114,18 +106,13 @@ private fun GameSessionScreen(defaultHeroName: String) {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                AndroidSpellCatalogLoader.initialize(app)
-                AndroidEnemyCatalogLoader.initialize(app)
-                AndroidZoneCatalogLoader.initialize(app)
-                AndroidDialogueCatalogLoader.initialize(app)
                 val db = VeiledCompassDatabase.getInstance(app)
                 GameViewModel(
-                    repository = RoomCampaignRepository(db.campaignDao()),
+                    adventureRepository = RoomAdventureRepository(db),
                     defaultHeroName = defaultHeroName,
                     settingsStore = UserSettingsStore(app),
                     soundPlayer = soundFxManager,
-                    hapticPlayer = hapticManager,
-                    adventureRepository = com.example.data.RoomAdventureRepository(db)
+                    hapticPlayer = hapticManager
                 )
             }
         }
@@ -139,63 +126,27 @@ private fun GameSessionScreen(defaultHeroName: String) {
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val userSettings by viewModel.userSettings.collectAsStateWithLifecycle()
     val frameTimingSnapshot by viewModel.frameTimingSnapshot.collectAsStateWithLifecycle()
-    val activity = remember(context) { context.findActivity() }
     val lifecycleOwner = LocalLifecycleOwner.current
-    val proofScope = rememberCoroutineScope()
-    val appContext = context.applicationContext
-    val debugProofHolder = remember(appContext) {
-        if (BuildConfig.DEBUG) DebugAdventureProofHolder.openShared(appContext) else null
-    }
-    val debugProofController = remember(debugProofHolder) {
-        debugProofHolder?.let { holder ->
-            AdventureSessionController(
-                repository = holder.repository,
-                scope = proofScope,
-                roomLabelResolver = { id -> holder.roomLabels[id] ?: id },
-                isDebugIsolatedProof = true
-            )
-        }
-    }
+
     var showTitleSettings by rememberSaveable { mutableStateOf(false) }
     var showDeveloperTools by remember { mutableStateOf(false) }
     var showDebugAdventureProof by remember { mutableStateOf(false) }
-    LaunchedEffect(debugProofController, showDebugAdventureProof) {
-        if (BuildConfig.DEBUG && showDebugAdventureProof) {
-            debugProofController?.loadOrRefresh()
-        }
-    }
-    val billingManager = remember(context) {
-        PlayBillingManager(
-            context = context.applicationContext,
-            initialSupporterPassOwned = userSettings.supporterPassOwned,
-            initialTipsCount = userSettings.tipsCount,
-            onEntitlementUpdated = { passOwned, tipIncrement, notice ->
-                viewModel.recordBillingEntitlement(
-                    supporterPassOwned = passOwned,
-                    tipIncrement = tipIncrement,
-                    statusNotice = notice
-                )
-            }
-        )
-    }
-    val billingState by billingManager.state.collectAsStateWithLifecycle()
+    var isForegrounded by remember { mutableStateOf(true) }
 
-    DisposableEffect(billingManager, lifecycleOwner, debugProofController) {
-        billingManager.start()
-        viewModel.setGameplayForegrounded(
-            lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-        )
+    DisposableEffect(lifecycleOwner) {
+        val initiallyForegrounded = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        isForegrounded = initiallyForegrounded
+        viewModel.setGameplayForegrounded(initiallyForegrounded)
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
+                    isForegrounded = true
                     viewModel.setGameplayForegrounded(true)
-                    debugProofController?.onAppForegrounded()
-                    billingManager.refreshCatalogAndPurchases()
                 }
                 Lifecycle.Event.ON_PAUSE,
                 Lifecycle.Event.ON_STOP -> {
+                    isForegrounded = false
                     viewModel.setGameplayForegrounded(false)
-                    debugProofController?.onAppSuspended()
                 }
                 else -> Unit
             }
@@ -204,7 +155,6 @@ private fun GameSessionScreen(defaultHeroName: String) {
         onDispose {
             viewModel.setGameplayForegrounded(false)
             lifecycleOwner.lifecycle.removeObserver(observer)
-            billingManager.release()
         }
     }
 
@@ -217,7 +167,7 @@ private fun GameSessionScreen(defaultHeroName: String) {
             .background(ObsidianVoid)
     ) {
         when (val state = loadState) {
-            CampaignLoadState.Loading -> {
+            AppLoadState.Loading -> {
                 Column(
                     modifier = Modifier.align(Alignment.Center),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -235,7 +185,7 @@ private fun GameSessionScreen(defaultHeroName: String) {
                 }
             }
 
-            is CampaignLoadState.Error -> {
+            is AppLoadState.Error -> {
                 Surface(
                     shape = CutCornerShape(12.dp),
                     color = ObsidianSurface,
@@ -274,16 +224,16 @@ private fun GameSessionScreen(defaultHeroName: String) {
                 }
             }
 
-            is CampaignLoadState.Ready -> {
+            AppLoadState.Ready -> {
                 when (appScreenMode) {
-                    com.example.ui.AppScreenMode.TITLE -> {
+                    AppScreenMode.TITLE -> {
                         TitleScreen(
                             hasExistingAdventure = adventureUiState.hasExistingAdventure,
                             textScaleFactor = userSettings.textScale.multiplier,
                             onContinue = viewModel::continueAdventure,
                             onNewAdventure = viewModel::startNewAdventure,
                             onOpenSettings = { showTitleSettings = true },
-                            onOpenDeveloperTools = if (BuildConfig.DEBUG) {
+                            onOpenDeveloperTools = if (DebugToolsHost.isAvailable) {
                                 { showDeveloperTools = true }
                             } else {
                                 null
@@ -291,23 +241,18 @@ private fun GameSessionScreen(defaultHeroName: String) {
                         )
 
                         if (showTitleSettings) {
-                            com.example.ui.TitleSettingsDialog(
+                            TitleSettingsDialog(
                                 userSettings = userSettings,
-                                billingState = billingState,
                                 onUpdateSfxVolume = viewModel::updateSfxVolume,
                                 onUpdateTextScale = viewModel::updateTextScale,
                                 onUpdateKitingAutoAim = viewModel::updateKitingAutoAim,
                                 onUpdateVibrationEnabled = viewModel::updateVibrationEnabled,
-                                onLaunchBillingPurchase = { productId ->
-                                    activity?.let { billingManager.launchPurchase(it, productId) }
-                                },
-                                onRefreshBilling = billingManager::refreshCatalogAndPurchases,
                                 onDismiss = { showTitleSettings = false }
                             )
                         }
 
-                        if (BuildConfig.DEBUG && showDeveloperTools) {
-                            com.example.ui.DeveloperToolsDialog(
+                        if (showDeveloperTools) {
+                            DebugToolsHost.DeveloperToolsOverlay(
                                 textScaleFactor = userSettings.textScale.multiplier,
                                 onLaunchTrainingGrounds = {
                                     showDeveloperTools = false
@@ -321,8 +266,8 @@ private fun GameSessionScreen(defaultHeroName: String) {
                             )
                         }
 
-                        if (adventureUiState.overwriteStep != com.example.game.adventure.OverwriteConfirmationStep.NONE) {
-                            com.example.ui.OverwriteConfirmationDialog(
+                        if (adventureUiState.overwriteStep != OverwriteConfirmationStep.NONE) {
+                            OverwriteConfirmationDialog(
                                 step = adventureUiState.overwriteStep,
                                 summary = adventureUiState.overwriteSummary,
                                 onAdvanceToFinal = viewModel::advanceAdventureOverwriteStep,
@@ -333,7 +278,7 @@ private fun GameSessionScreen(defaultHeroName: String) {
                         }
                     }
 
-                    com.example.ui.AppScreenMode.ADVENTURE -> {
+                    AppScreenMode.ADVENTURE -> {
                         val frame = worldFrame
                         if (frame != null) {
                             val visualCache = rememberVisualAssetCache()
@@ -351,11 +296,9 @@ private fun GameSessionScreen(defaultHeroName: String) {
                                 !adventureUiState.showUnsavedQuitWarning
                             GameHud(
                                 frame = frame,
-                                save = state.save,
                                 textScaleFactor = userSettings.textScale.multiplier,
                                 onMoveInput = viewModel::setMoveInput,
                                 onSelectElement = viewModel::selectElement,
-                                onCastSpell = viewModel::castSpell,
                                 onInteract = viewModel::interactWithNearby,
                                 onOpenMenu = viewModel::openMenu,
                                 combatLoadout = frame.effectiveLiveCombatLoadout,
@@ -367,14 +310,14 @@ private fun GameSessionScreen(defaultHeroName: String) {
                                 inputEnabled = inputAllowed
                             )
 
-                            com.example.ui.SaveIndicatorBadge(
+                            SaveIndicatorBadge(
                                 state = adventureUiState.saveIndicatorState,
                                 modifier = Modifier.align(Alignment.TopEnd)
                             )
 
                             val failMsg = adventureUiState.lastSaveFailureMessage
-                            if (adventureUiState.saveIndicatorState == com.example.game.adventure.SaveIndicatorState.FAILED && failMsg != null) {
-                                com.example.ui.SaveFailureRecoveryBanner(
+                            if (adventureUiState.saveIndicatorState == SaveIndicatorState.FAILED && failMsg != null) {
+                                SaveFailureRecoveryBanner(
                                     message = failMsg,
                                     onRetry = viewModel::retryAdventureSave,
                                     textScaleFactor = userSettings.textScale.multiplier,
@@ -386,7 +329,7 @@ private fun GameSessionScreen(defaultHeroName: String) {
                             }
 
                             if (activeModal != null) {
-                                com.example.ui.AdventurePauseMenuDialog(
+                                AdventurePauseMenuDialog(
                                     adventureState = adventureUiState,
                                     userSettings = userSettings,
                                     currentHp = frame.trainingPlayerHp,
@@ -402,7 +345,7 @@ private fun GameSessionScreen(defaultHeroName: String) {
                             }
 
                             if (adventureUiState.showUnsavedQuitWarning) {
-                                com.example.ui.UnsavedQuitWarningDialog(
+                                UnsavedQuitWarningDialog(
                                     canSaveAndQuit = adventureUiState.canManualSave.allowed,
                                     onSaveAndQuit = viewModel::saveAndQuitAdventureToTitle,
                                     onQuitWithoutSaving = viewModel::confirmQuitAdventureWithoutSaving,
@@ -412,7 +355,7 @@ private fun GameSessionScreen(defaultHeroName: String) {
                             }
 
                             if (adventureUiState.isExplicitResumeRequired) {
-                                com.example.ui.ExplicitResumeOverlay(
+                                ExplicitResumeOverlay(
                                     onResume = viewModel::confirmExplicitAdventureResume,
                                     textScaleFactor = userSettings.textScale.multiplier
                                 )
@@ -420,8 +363,8 @@ private fun GameSessionScreen(defaultHeroName: String) {
                         }
                     }
 
-                    com.example.ui.AppScreenMode.TRAINING -> {
-                        if (BuildConfig.DEBUG) {
+                    AppScreenMode.TRAINING -> {
+                        if (DebugToolsHost.isAvailable) {
                             val frame = worldFrame
                             if (frame != null) {
                                 val visualCache = rememberVisualAssetCache()
@@ -439,11 +382,9 @@ private fun GameSessionScreen(defaultHeroName: String) {
                                 )
                                 GameHud(
                                     frame = frame,
-                                    save = state.save,
                                     textScaleFactor = userSettings.textScale.multiplier,
                                     onMoveInput = viewModel::setMoveInput,
                                     onSelectElement = viewModel::selectElement,
-                                    onCastSpell = viewModel::castSpell,
                                     onInteract = viewModel::interactWithNearby,
                                     onOpenMenu = {
                                         viewModel.refreshFrameTimingSnapshot()
@@ -460,43 +401,18 @@ private fun GameSessionScreen(defaultHeroName: String) {
                                 )
 
                                 if (activeModal != null) {
-                                    com.example.ui.TrainingGroundsMenuDialog(
+                                    DebugToolsHost.TrainingGroundsMenuOverlay(
+                                        frame = frame,
+                                        viewModel = viewModel,
                                         userSettings = userSettings,
-                                        activeTrainingEncounter = frame.activeTrainingEncounter,
-                                        trainingProgression = frame.trainingProgression,
-                                        selectedTrainingCharacterLevel = frame.trainingCharacterLevelPreset,
-                                        selectedTrainingAbilityPreset = frame.trainingAbilityPreset,
-                                        earthProgression = frame.earthProgression,
-                                        debugProgressionSnapshot = viewModel.debugCharacterProgressionSnapshot(),
                                         frameTimingSnapshot = frameTimingSnapshot,
+                                        visualCache = visualCache,
                                         visualCacheStats = debugVisualCacheStats,
-                                        equipmentLoadout = frame.equipmentLoadout,
-                                        equipmentPermission = frame.equipmentPermission,
-                                        debugCharacterPresentationMode = debugCharacterPresentationMode,
-                                        debugHoodAppearance = debugHoodAppearance,
-                                        onSelectTrainingEncounter = viewModel::selectTrainingEncounter,
-                                        onSelectTrainingCharacterLevel = viewModel::selectTrainingCharacterLevel,
-                                        onSelectTrainingAbilityPreset = viewModel::selectTrainingAbilityPreset,
-                                        onAdvanceEarthProgressionToPeon = viewModel::advanceEarthProgressionToPeon,
-                                        onSpawnEarthProgressionPracticeTarget = viewModel::spawnEarthProgressionPracticeTarget,
-                                        onSetEarthMaceOwned = viewModel::setSyntheticEarthMaceOwned,
-                                        onEquipEarthMace = viewModel::equipEarthMace,
-                                        onUnequipWeapon = viewModel::unequipWeapon,
-                                        onSelectDebugCharacterPresentationMode = { mode ->
-                                            debugCharacterPresentationMode = mode
-                                        },
-                                        onSelectDebugHoodAppearance = { hood ->
-                                            debugHoodAppearance = hood
-                                        },
-                                        onSetFrameTimingEnabled = { enabled ->
-                                            viewModel.setFrameTimingDiagnosticsEnabled(enabled)
-                                            debugVisualCacheStats = visualCache.stats()
-                                        },
-                                        onResetFrameTiming = {
-                                            viewModel.resetFrameTimingDiagnostics()
-                                            visualCache.resetStats()
-                                            debugVisualCacheStats = visualCache.stats()
-                                        },
+                                        characterPresentationMode = debugCharacterPresentationMode,
+                                        hoodAppearance = debugHoodAppearance,
+                                        onSelectCharacterPresentationMode = { debugCharacterPresentationMode = it },
+                                        onSelectHoodAppearance = { debugHoodAppearance = it },
+                                        onUpdateCacheStats = { debugVisualCacheStats = it },
                                         onUpdateSfxVolume = viewModel::updateSfxVolume,
                                         onUpdateTextScale = viewModel::updateTextScale,
                                         onUpdateKitingAutoAim = viewModel::updateKitingAutoAim,
@@ -510,15 +426,12 @@ private fun GameSessionScreen(defaultHeroName: String) {
                     }
                 }
 
-                if (BuildConfig.DEBUG && showDebugAdventureProof && debugProofController != null && debugProofHolder != null) {
-                    DebugAdventureProofOverlay(
-                        controller = debugProofController,
-                        failWritesFlag = debugProofHolder.failWritesFlag,
-                        roomLabelResolver = { id -> debugProofHolder.roomLabels[id] ?: id },
-                        textScaleFactor = userSettings.textScale.multiplier,
-                        onClose = { showDebugAdventureProof = false }
-                    )
-                }
+                DebugToolsHost.RememberDebugProofHost(
+                    visible = showDebugAdventureProof,
+                    isForegrounded = isForegrounded,
+                    textScaleFactor = userSettings.textScale.multiplier,
+                    onClose = { showDebugAdventureProof = false }
+                )
             }
         }
 
@@ -542,10 +455,4 @@ private fun GameSessionScreen(defaultHeroName: String) {
             }
         }
     }
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }

@@ -1,6 +1,5 @@
 package com.example
 
-import com.example.data.CampaignSave
 import com.example.game.DebugTrainingRoom
 import com.example.game.ElementType
 import com.example.game.EnemyAiPhase
@@ -13,7 +12,6 @@ import com.example.game.ObstacleRect
 import com.example.game.TrainingCombat
 import com.example.game.TrainingEncounter
 import com.example.game.Vec2
-import com.example.game.ZoneId
 import com.example.game.combat.ActiveKnockback
 import com.example.game.combat.CombatKeyGesture
 import com.example.game.combat.DamageRandomSource
@@ -39,22 +37,10 @@ class KnockbackAndRecoveryTest {
         roll: Double = 0.5
     ): GameEngine {
         val engine = GameEngine(
-            initialSave = CampaignSave(currentZoneId = ZoneId.TOWN_HAVEN.name),
             initialDebugTrainingRoomEnabled = true,
             neutralDamageRandomSource = DamageRandomSource { roll }
         )
-        engine.setMoveInput(Vec2(0f, -1f))
-        var entered = false
-        repeat(120) {
-            if (!entered) {
-                engine.tick(0.04f)
-                if (engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) {
-                    engine.setMoveInput(Vec2.Zero)
-                    entered = true
-                }
-            }
-        }
-        assertTrue("Expected to enter DEBUG_TRAINING", entered)
+        assertEquals(DebugTrainingRoom.ZONE_ID, engine.snapshot().zone.id)
         engine.setTrainingCharacterLevelPreset(level)
         engine.setTrainingAbilityPreset(preset)
         return engine
@@ -76,7 +62,6 @@ class KnockbackAndRecoveryTest {
             homePosition = pos,
             hp = spec.maxHp,
             maxHp = spec.maxHp,
-            archetype = null,
             element = ElementType.NEUTRAL,
             radius = spec.radius,
             facing = if (targetPos.distanceTo(pos) > 0.001f) (targetPos - pos).normalized() else Vec2(0f, 1f),
@@ -261,7 +246,7 @@ class KnockbackAndRecoveryTest {
         )
         assertTrue(
             "Enemy telegraph must be removed on interruption",
-            engine.snapshot().groundEffects.none { it.kind == GroundEffectKind.SPELL_TELEGRAPH && it.ownerEnemyId == enemy.id }
+            engine.snapshot().groundEffects.none { it.kind == GroundEffectKind.TELEGRAPH && it.ownerEnemyId == enemy.id }
         )
         assertEquals("Unreleased enemy attack must deal no HP damage", preHitPlayerHp, engine.snapshot().trainingPlayerHp)
         val updatedEnemy = engine.snapshot().enemies.single()
@@ -397,7 +382,6 @@ class KnockbackAndRecoveryTest {
             homePosition = Vec2(430f, 340f),
             hp = TrainingCombat.COMMON_RAT_SPEC.maxHp,
             maxHp = TrainingCombat.COMMON_RAT_SPEC.maxHp,
-            archetype = null,
             element = ElementType.NEUTRAL,
             radius = 18f,
             facing = Vec2(0f, 1f),
@@ -571,7 +555,10 @@ class KnockbackAndRecoveryTest {
 
         // Leaving training clears all knockback/stagger state cleanly.
         assertTrue(engine.selectTrainingEncounter(TrainingEncounter.KNOCKBACK_PRACTICE))
-        assertTrue(engine.setDebugTrainingRoomEnabled(false))
+        engine.enterAdventureRoom(
+            permanentState = com.example.data.AdventurePermanentState.fresh("Wanderer"),
+            resumeState = com.example.game.OpeningAdventureRoom.defaultStartingResume()
+        )
         val town = engine.snapshot()
         assertFalse(town.isPlayerKnockedBack)
         assertEquals(0f, town.playerStaggerRemainingSec, 0.001f)

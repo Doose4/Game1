@@ -3,11 +3,9 @@ package com.example.game
 import com.example.game.combat.NeutralAbilitySpecs
 
 /**
- * Temporary debug-only training room definition and Havenreach Square north-exit
- * override for Gate A2.3b.1.
+ * Isolated developer-only Training Grounds room definition.
  *
- * Kept entirely in memory outside [WorldZones], [ZoneRegistry], and campaign saves
- * so the room can be removed cleanly after vertical-slice development.
+ * Kept entirely in memory outside [RoomRegistry], [ZoneRegistry], and adventure saves.
  */
 object DebugTrainingRoom {
     const val ZONE_ID: String = "DEBUG_TRAINING"
@@ -84,7 +82,6 @@ object DebugTrainingRoom {
         hp = TRAINING_TARGET_MAX_HP,
         maxHp = TRAINING_TARGET_MAX_HP,
         facing = Vec2(0f, 1f),
-        archetype = null,
         element = ElementType.NEUTRAL,
         radius = TRAINING_TARGET_RADIUS,
         isMiniBoss = false,
@@ -140,42 +137,11 @@ object DebugTrainingRoom {
         isLairCorruptionActive = false,
         walkableRects = listOf(WALKABLE_RECT),
         obstacles = obstacles,
-        exits = listOf(
-            ZoneExit(
-                label = RETURN_EXIT_LABEL,
-                direction = CardinalDirection.SOUTH,
-                position = SOUTH_EXIT_POSITION,
-                radius = EXIT_RADIUS,
-                targetZone = ZoneId.TOWN_HAVEN.name,
-                spawnPos = TOWN_RETURN_SPAWN,
-                accentColorArgb = GamePalette.BURNISHED_GOLD
-            )
-        ),
+        exits = emptyList(),
         interactables = listOf(createTrainingControllerNode()),
         enemySpawns = emptyList(),
         compassOrder = null,
         compassDescription = null,
         compassRegion = null
     )
-
-    /**
-     * Returns a shallow copy of [townZone] with only its existing north exit to [ZoneId.NORTH_1]
-     * temporarily redirected to [ZONE_ID], leaving position, radius, accent, and all other
-     * exits intact.
-     */
-    fun applyTownNorthExitOverride(townZone: ZoneDefinition): ZoneDefinition {
-        if (townZone.id != ZoneId.TOWN_HAVEN.name) return townZone
-        val updatedExits = townZone.exits.map { exit ->
-            if (exit.direction == CardinalDirection.NORTH && exit.targetZone == ZoneId.NORTH_1.name) {
-                exit.copy(
-                    label = TITLE,
-                    targetZone = ZONE_ID,
-                    spawnPos = DEFAULT_SPAWN
-                )
-            } else {
-                exit
-            }
-        }
-        return townZone.copy(exits = updatedExits)
-    }
 }

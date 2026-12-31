@@ -1,6 +1,5 @@
 package com.example
 
-import com.example.data.CampaignSave
 import com.example.game.DebugTrainingRoom
 import com.example.game.EarthProgressionStage
 import com.example.game.ElementType
@@ -11,7 +10,6 @@ import com.example.game.GroundEffectKind
 import com.example.game.TrainingCombat
 import com.example.game.TrainingEncounter
 import com.example.game.Vec2
-import com.example.game.ZoneId
 import com.example.game.combat.CombatDamageCalculator
 import com.example.game.combat.CombatDamageDirection
 import com.example.game.combat.CombatKeyGesture
@@ -34,23 +32,14 @@ import java.util.Locale
 class GateA3EquipmentTest {
 
     private fun enterTrainingEngine(
-        roll: Double = 0.5,
-        save: CampaignSave = CampaignSave(currentZoneId = ZoneId.TOWN_HAVEN.name)
+        roll: Double = 0.5
     ): GameEngine {
         val engine = GameEngine(
-            initialSave = save,
             initialDebugTrainingRoomEnabled = true,
             neutralDamageRandomSource = DamageRandomSource { roll }
         )
-        engine.setMoveInput(Vec2(0f, -1f))
-        repeat(120) {
-            engine.tick(0.04f)
-            if (engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) {
-                engine.setMoveInput(Vec2.Zero)
-                return engine
-            }
-        }
-        error("Failed to enter DEBUG_TRAINING")
+        check(engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) { "Failed to enter DEBUG_TRAINING" }
+        return engine
     }
 
     private fun stepSeconds(engine: GameEngine, seconds: Float, dt: Float = 0.04f): List<EngineEvent> {
@@ -216,15 +205,17 @@ class GateA3EquipmentTest {
 
     @Test
     fun equipmentPermissions_enforceEmptyRoomHostilesDummyWaveCommittedAttackAndDefeatedBoss() {
-        // 1. Safe empty room (Havenreach Square with friendly NPCs/interactables) permits changes.
-        val safeEngine = GameEngine(
-            initialSave = CampaignSave(currentZoneId = ZoneId.TOWN_HAVEN.name),
-            initialDebugTrainingRoomEnabled = true
+        // 1. Safe empty room (Opening Clearing 13.1.01) permits changes.
+        val safeEngine = GameEngine()
+        safeEngine.enterAdventureRoom(
+            permanentState = com.example.data.AdventurePermanentState.fresh("Wanderer"),
+            resumeState = com.example.game.OpeningAdventureRoom.defaultStartingResume()
         )
-        assertTrue(safeEngine.snapshot().zone.interactables.isNotEmpty())
+        assertTrue(safeEngine.snapshot().zone.isSafeZone)
+        assertTrue(safeEngine.snapshot().enemies.isEmpty())
         assertTrue(safeEngine.evaluateEquipmentChangePermission().allowed)
-        assertTrue(safeEngine.setSyntheticEquipmentOwned(DebugEquipmentCatalog.EARTH_MACE, true).allowed)
-        assertTrue(safeEngine.equipItem(DebugEquipmentCatalog.EARTH_MACE_ID).allowed)
+        assertFalse(safeEngine.setSyntheticEquipmentOwned(DebugEquipmentCatalog.EARTH_MACE, true).allowed)
+        assertFalse(safeEngine.equipmentLoadoutSnapshot().isOwned(DebugEquipmentCatalog.EARTH_MACE_ID))
 
         // 2. Debug training dummy exception: allowed when true in DEBUG_TRAINING, blocked when false.
         val engine = enterTrainingEngine()
@@ -354,7 +345,7 @@ class GateA3EquipmentTest {
             val enemy = s.enemies.firstOrNull() ?: break
             val toEnemy = enemy.position - s.playerPos
             val telegraph = s.groundEffects.any {
-                !it.fromPlayer && (it.kind == GroundEffectKind.RECT_PREP || it.kind == GroundEffectKind.SPELL_TELEGRAPH)
+                !it.fromPlayer && (it.kind == GroundEffectKind.RECT_PREP || it.kind == GroundEffectKind.TELEGRAPH)
             }
             if (telegraph) {
                 engine.setMoveInput(Vec2(-toEnemy.y, toEnemy.x).normalized())
@@ -433,7 +424,7 @@ class GateA3EquipmentTest {
         stepSeconds(engine, 2.3f)
         val bStartPos = engine.snapshot().playerPos
         assertTrue(engine.castLiveAbility(ElementType.EARTH, CombatKeyGesture.FLICK_UP))
-        val bPrep = engine.snapshot().groundEffects.single { it.kind == GroundEffectKind.SPELL_TELEGRAPH }
+        val bPrep = engine.snapshot().groundEffects.single { it.kind == GroundEffectKind.TELEGRAPH }
         val bLockedFacing = bPrep.facing
         engine.setMoveInput(Vec2(1f, 0f))
         stepSeconds(engine, 0.68f)
@@ -506,7 +497,7 @@ class GateA3EquipmentTest {
             val toEnemy = enemy.position - snap.playerPos
             val dist = toEnemy.length()
             val danger = snap.groundEffects.any {
-                !it.fromPlayer && (it.kind == GroundEffectKind.RECT_PREP || it.kind == GroundEffectKind.SPELL_TELEGRAPH)
+                !it.fromPlayer && (it.kind == GroundEffectKind.RECT_PREP || it.kind == GroundEffectKind.TELEGRAPH)
             } || snap.projectiles.any { it.isEnemyTrainingProjectile }
             if (danger) {
                 engine.setMoveInput(Vec2(-toEnemy.y, toEnemy.x).normalized())

@@ -1,6 +1,5 @@
 package com.example
 
-import com.example.data.CampaignSave
 import com.example.game.DebugTrainingRoom
 import com.example.game.ElementType
 import com.example.game.EnemyAiPhase
@@ -14,7 +13,6 @@ import com.example.game.TrainingEncounter
 import com.example.game.TrainingEnemySpec
 import com.example.game.Vec2
 import com.example.game.ZoneDefinition
-import com.example.game.ZoneId
 import com.example.game.combat.DamageRandomSource
 import com.example.game.combat.NeutralAbility
 import com.example.game.progression.CharacterStatsConfig
@@ -29,21 +27,13 @@ class EnemyAttackFlowTest {
     private fun enterTrainingEngine(samples: DoubleArray = DoubleArray(32) { 0.5 }): GameEngine {
         var idx = 0
         val engine = GameEngine(
-            initialSave = CampaignSave(currentZoneId = ZoneId.TOWN_HAVEN.name),
             initialDebugTrainingRoomEnabled = true,
             neutralDamageRandomSource = DamageRandomSource {
                 samples[idx % samples.size].also { idx++ }
             }
         )
-        engine.setMoveInput(Vec2(0f, -1f))
-        repeat(120) {
-            engine.tick(0.04f)
-            if (engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) {
-                engine.setMoveInput(Vec2.Zero)
-                return engine
-            }
-        }
-        error("Failed to enter DEBUG_TRAINING")
+        check(engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) { "Failed to enter DEBUG_TRAINING" }
+        return engine
     }
 
     private fun customTrainingZone(obstacles: List<ObstacleRect>): ZoneDefinition =
@@ -135,7 +125,7 @@ class EnemyAttackFlowTest {
         engine.tick(0.01f)
         val startFrame = engine.snapshot()
         val r0 = startFrame.enemies.first()
-        val t0 = startFrame.groundEffects.first { it.kind == GroundEffectKind.SPELL_TELEGRAPH }.position
+        val t0 = startFrame.groundEffects.first { it.kind == GroundEffectKind.TELEGRAPH }.position
         assertEquals(EnemyAiPhase.WIND_UP, r0.phase)
 
         // During early 0.24s tracking, Rat approaches player and telegraph tracks player shift.
@@ -143,7 +133,7 @@ class EnemyAttackFlowTest {
         repeat(6) { engine.tick(0.04f) } // 0.24s (+0.01 = 0.25s total)
         val midFrame = engine.snapshot()
         val rMid = midFrame.enemies.first()
-        val tMid = midFrame.groundEffects.first { it.kind == GroundEffectKind.SPELL_TELEGRAPH }.position
+        val tMid = midFrame.groundEffects.first { it.kind == GroundEffectKind.TELEGRAPH }.position
         assertTrue("Expected Rat to advance closer during early windup", rMid.position.y > r0.position.y + 4f || rMid.position.x > r0.position.x + 4f)
         assertTrue("Expected Rat telegraph to follow player during early tracking", tMid.x > t0.x + 8f)
 
@@ -151,12 +141,12 @@ class EnemyAttackFlowTest {
         repeat(2) { engine.tick(0.04f) } // 0.33s total
         val lockFrame = engine.snapshot()
         val rLock = lockFrame.enemies.first()
-        val tLock = lockFrame.groundEffects.first { it.kind == GroundEffectKind.SPELL_TELEGRAPH }.position
+        val tLock = lockFrame.groundEffects.first { it.kind == GroundEffectKind.TELEGRAPH }.position
 
         repeat(6) { engine.tick(0.04f) } // 0.57s total (still winding up)
         val stillLocked = engine.snapshot()
         val rStill = stillLocked.enemies.first()
-        val tStill = stillLocked.groundEffects.first { it.kind == GroundEffectKind.SPELL_TELEGRAPH }.position
+        val tStill = stillLocked.groundEffects.first { it.kind == GroundEffectKind.TELEGRAPH }.position
         assertEquals(EnemyAiPhase.WIND_UP, rStill.phase)
         assertEquals(rLock.position.x, rStill.position.x, 0.001f)
         assertEquals(rLock.position.y, rStill.position.y, 0.001f)
@@ -190,14 +180,14 @@ class EnemyAttackFlowTest {
         repeat(4) { engine.tick(0.04f) } // 0.16s (+0.01 = 0.17s)
         val lockedFrame = engine.snapshot()
         val wLocked = lockedFrame.enemies.first()
-        val tLocked = lockedFrame.groundEffects.first { it.kind == GroundEffectKind.SPELL_TELEGRAPH }.position
+        val tLocked = lockedFrame.groundEffects.first { it.kind == GroundEffectKind.TELEGRAPH }.position
         assertTrue("Expected Wolf to approach during first 0.15s", wLocked.position.y > w0.position.y + 15f)
         assertTrue("Expected Wolf to stay outside min distance", wLocked.position.distanceTo(lockedFrame.playerPos) >= 49.5f)
 
         // Move right after commitment -> telegraph stays strictly frozen and dodge succeeds.
         engine.setMoveInput(Vec2(1f, 0f))
         repeat(8) { engine.tick(0.04f) } // 0.49s total
-        val tStill = engine.snapshot().groundEffects.first { it.kind == GroundEffectKind.SPELL_TELEGRAPH }.position
+        val tStill = engine.snapshot().groundEffects.first { it.kind == GroundEffectKind.TELEGRAPH }.position
         assertEquals(tLocked.x, tStill.x, 0.001f)
         assertEquals(tLocked.y, tStill.y, 0.001f)
 

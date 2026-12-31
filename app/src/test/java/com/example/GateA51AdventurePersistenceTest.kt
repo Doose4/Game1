@@ -16,11 +16,8 @@ import com.example.data.AdventureRepository
 import com.example.data.AdventureResumeState
 import com.example.data.AdventureTransactionRunner
 import com.example.data.AdventureWriteResult
-import com.example.data.CampaignRepository
-import com.example.data.CampaignSave
 import com.example.data.HudTextScale
 import com.example.data.RoomAdventureRepository
-import com.example.data.RoomCampaignRepository
 import com.example.data.SavedCharmRecord
 import com.example.data.SavedElementProgress
 import com.example.data.SavedLevelUpSnapshot
@@ -41,8 +38,6 @@ import com.example.game.progression.CharacterStatsCalculator
 import com.example.game.progression.CharacterTraining
 import com.example.game.progression.ExperienceCurve
 import com.example.game.progression.TrainingStat
-import com.example.ui.GameViewModel
-import com.example.ui.UpgradeStat
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -106,9 +101,101 @@ class GateA51AdventurePersistenceTest {
 
     private fun openDiskV2Database(file: File): VeiledCompassDatabase =
         Room.databaseBuilder(appContext, VeiledCompassDatabase::class.java, file.absolutePath)
-            .addMigrations(VeiledCompassDatabase.MIGRATION_1_2)
+            .addMigrations(VeiledCompassDatabase.MIGRATION_1_2, VeiledCompassDatabase.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
+
+    private fun createPopulatedV2Database(
+        file: File,
+        permanentState: AdventurePermanentState,
+        resumeState: AdventureResumeState,
+        instanceId: String = "v2_instance_1"
+    ) {
+        val permanentJson = AdventureJsonCodec.encodePermanent(permanentState, instanceId)
+        val resumeJson = AdventureJsonCodec.encodeResume(resumeState)
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(appContext)
+                .name(file.absolutePath)
+                .callback(object : SupportSQLiteOpenHelper.Callback(2) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL(
+                            """
+                            CREATE TABLE IF NOT EXISTS `campaigns` (
+                                `id` TEXT NOT NULL,
+                                `heroName` TEXT NOT NULL,
+                                `currentZoneId` TEXT NOT NULL,
+                                `aetherShards` INTEGER NOT NULL,
+                                `vitalRank` INTEGER NOT NULL,
+                                `hasteRank` INTEGER NOT NULL,
+                                `powerRank` INTEGER NOT NULL,
+                                `unlockedSigils` TEXT NOT NULL,
+                                `defeatedBosses` TEXT NOT NULL,
+                                `discoveredZones` TEXT NOT NULL,
+                                `discoveredLore` TEXT NOT NULL,
+                                `campaignCompleted` INTEGER NOT NULL,
+                                `defeatsCount` INTEGER NOT NULL,
+                                `updatedAtMs` INTEGER NOT NULL,
+                                PRIMARY KEY(`id`)
+                            )
+                            """.trimIndent()
+                        )
+                        db.execSQL(
+                            """
+                            INSERT INTO `campaigns` (
+                                `id`, `heroName`, `currentZoneId`, `aetherShards`,
+                                `vitalRank`, `hasteRank`, `powerRank`,
+                                `unlockedSigils`, `defeatedBosses`, `discoveredZones`, `discoveredLore`,
+                                `campaignCompleted`, `defeatsCount`, `updatedAtMs`
+                            ) VALUES (
+                                'primary', 'OldHero', 'SOUTH_2', 999,
+                                3, 2, 1,
+                                'AIR|WATER', 'MINI_NORTH_AIR',
+                                'TOWN_HAVEN|SOUTH_2', 'LORE_1',
+                                0, 1, 1700000001234
+                            )
+                            """.trimIndent()
+                        )
+                        db.execSQL(
+                            """
+                            CREATE TABLE IF NOT EXISTS `adventures` (
+                                `adventureId` TEXT NOT NULL,
+                                `saveRevision` INTEGER NOT NULL,
+                                `payloadFormatVersion` INTEGER NOT NULL,
+                                `permanentStateJson` TEXT NOT NULL,
+                                `resumeStateJson` TEXT NOT NULL,
+                                `updatedAtMs` INTEGER NOT NULL,
+                                PRIMARY KEY(`adventureId`)
+                            )
+                            """.trimIndent()
+                        )
+                        db.execSQL(
+                            """
+                            INSERT INTO `adventures` (
+                                `adventureId`, `saveRevision`, `payloadFormatVersion`,
+                                `permanentStateJson`, `resumeStateJson`, `updatedAtMs`
+                            ) VALUES (?, ?, ?, ?, ?, ?)
+                            """.trimIndent(),
+                            arrayOf<Any>(
+                                AdventureRepository.PRIMARY_ADVENTURE_ID,
+                                7L,
+                                AdventureJsonCodec.CURRENT_PAYLOAD_FORMAT_VERSION,
+                                permanentJson,
+                                resumeJson,
+                                1700005555000L
+                            )
+                        )
+                    }
+
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build()
+        )
+        helper.writableDatabase.query("PRAGMA user_version").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(2, cursor.getInt(0))
+        }
+        helper.close()
+    }
 
     private fun createPopulatedV1Database(file: File) {
         val helper = FrameworkSQLiteOpenHelperFactory().create(
@@ -248,8 +335,8 @@ class GateA51AdventurePersistenceTest {
     )
 
     @Test
-    fun migration1To2_onDisk_preservesLegacyCampaignSettingsAndBillingWithoutAutoConversion() = runBlocking {
-        // Seed settings & billing prefs before migration
+    fun migration1To2To3_onDisk_dropsLegacyCampaignsAndPreservesSettings() = runBlocking {
+        // Seed settings before migration
         val settingsStore = UserSettingsStore(appContext)
         val expectedSettings = UserSettings(
             sfxVolume = 0.35f,
@@ -261,53 +348,72 @@ class GateA51AdventurePersistenceTest {
         )
         settingsStore.save(expectedSettings)
 
-        val dbFile = newTempDbFile("mig_1_2")
+        val dbFile = newTempDbFile("mig_1_2_3")
         createPopulatedV1Database(dbFile)
 
-        val v2Db = openDiskV2Database(dbFile)
+        val v3Db = openDiskV2Database(dbFile)
         try {
-            val sqlDb = v2Db.openHelper.writableDatabase
+            val sqlDb = v3Db.openHelper.writableDatabase
             sqlDb.query("PRAGMA user_version").use { cursor ->
                 assertTrue(cursor.moveToFirst())
-                assertEquals(2, cursor.getInt(0))
+                assertEquals(3, cursor.getInt(0))
             }
 
-            // Legacy row completely preserved
-            val legacyRepo = RoomCampaignRepository(v2Db.campaignDao())
-            val legacy = legacyRepo.ensurePrimarySave("Ignored").getOrThrow()
-            assertEquals("Archivist", legacy.heroName)
-            assertEquals("SOUTH_2", legacy.currentZoneId)
-            assertEquals(420L, legacy.aetherShards)
-            assertEquals(3L, legacy.vitalRank)
-            assertEquals(2L, legacy.hasteRank)
-            assertEquals(1L, legacy.powerRank)
-            assertEquals(listOf("AIR", "WATER"), legacy.unlockedSigils)
-            assertEquals(listOf("MINI_NORTH_AIR", "NORTH_GUARDIAN"), legacy.defeatedBosses)
-            assertEquals(listOf("TOWN_HAVEN", "NORTH_1", "SOUTH_2"), legacy.discoveredZones)
-            assertEquals(listOf("LORE_NORTH_1", "LORE_SOUTH_1"), legacy.discoveredLore)
-            assertFalse(legacy.campaignCompleted)
-            assertEquals(2L, legacy.defeatsCount)
+            // Legacy campaigns table dropped by MIGRATION_2_3
+            sqlDb.query("SELECT name FROM sqlite_master WHERE type='table' AND name='campaigns'").use { cursor ->
+                assertFalse("Legacy campaigns table must be dropped in v3", cursor.moveToFirst())
+            }
 
             // Adventures table exists and stays empty (no automatic conversion)
-            val advRepo = RoomAdventureRepository(v2Db)
+            val advRepo = RoomAdventureRepository(v3Db)
             assertEquals(AdventureLoadState.Empty, advRepo.loadAdventure())
 
-            // Settings and billing prefs untouched
+            // Settings prefs untouched
             assertEquals(expectedSettings, settingsStore.load())
         } finally {
-            v2Db.close()
+            v3Db.close()
         }
     }
 
     @Test
-    fun freshV2Database_createsCampaignsAndAdventuresWithExpectedColumns() {
-        val dbFile = newTempDbFile("fresh_v2")
+    fun migration2To3_onDisk_dropsCampaignsAndPreservesExistingAdventuresRowIntact() = runBlocking {
+        val dbFile = newTempDbFile("mig_2_3")
+        val permanent = richPermanentState()
+        val resume = sampleResumeState()
+        createPopulatedV2Database(dbFile, permanent, resume)
+
+        val v3Db = openDiskV2Database(dbFile)
+        try {
+            val sqlDb = v3Db.openHelper.writableDatabase
+            sqlDb.query("PRAGMA user_version").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(3, cursor.getInt(0))
+            }
+            sqlDb.query("SELECT name FROM sqlite_master WHERE type='table' AND name='campaigns'").use { cursor ->
+                assertFalse("Legacy campaigns table must be dropped by MIGRATION_2_3", cursor.moveToFirst())
+            }
+
+            val loaded = RoomAdventureRepository(v3Db).loadAdventure()
+            assertTrue("Expected populated adventure to survive MIGRATION_2_3", loaded is AdventureLoadState.Loaded)
+            val record = (loaded as AdventureLoadState.Loaded).record
+            assertEquals(7L, record.saveRevision)
+            assertEquals(1700005555000L, record.updatedAtMs)
+            assertEquals(permanent, record.permanentState)
+            assertEquals(resume, record.resumeState)
+        } finally {
+            v3Db.close()
+        }
+    }
+
+    @Test
+    fun freshV3Database_createsOnlyAdventuresTableWithExpectedColumns() {
+        val dbFile = newTempDbFile("fresh_v3")
         val db = openDiskV2Database(dbFile)
         try {
             val sqlDb = db.openHelper.writableDatabase
             sqlDb.query("PRAGMA user_version").use { cursor ->
                 assertTrue(cursor.moveToFirst())
-                assertEquals(2, cursor.getInt(0))
+                assertEquals(3, cursor.getInt(0))
             }
 
             val tables = mutableSetOf<String>()
@@ -317,7 +423,7 @@ class GateA51AdventurePersistenceTest {
             ).use { cursor ->
                 while (cursor.moveToNext()) tables += cursor.getString(0)
             }
-            assertEquals(setOf("campaigns", "adventures"), tables)
+            assertEquals(setOf("adventures"), tables)
 
             val cols = mutableListOf<Triple<String, String, Int>>()
             sqlDb.query("PRAGMA table_info('adventures')").use { cursor ->
@@ -643,103 +749,4 @@ class GateA51AdventurePersistenceTest {
         }
     }
 
-    @Test
-    fun legacyGameViewModel_upgradeUsesLatestSaveAndResetBlocksQueuedWrite() = runBlocking {
-        Dispatchers.setMain(Dispatchers.Unconfined)
-        var vm: GameViewModel? = null
-        try {
-            val saveFlow = MutableStateFlow<CampaignSave?>(
-                CampaignSave(
-                    id = CampaignRepository.PRIMARY_CAMPAIGN_ID,
-                    heroName = "Wanderer",
-                    currentZoneId = "TOWN_HAVEN",
-                    aetherShards = 100L,
-                    discoveredZones = listOf("TOWN_HAVEN", "NORTH_1", "SOUTH_1")
-                )
-            )
-            val savedUpgrades = mutableListOf<CampaignSave>()
-            val savedProgress = mutableListOf<CampaignSave>()
-            val blockFirstProgress = AtomicBoolean(true)
-            val releaseFirstProgress = CompletableDeferred<Unit>()
-            val upgradeRecorded = CompletableDeferred<Unit>()
-            val resetDone = CompletableDeferred<Unit>()
-
-            val fakeRepo = object : CampaignRepository {
-                override fun observePrimarySave(): Flow<CampaignSave?> = saveFlow
-                override suspend fun ensurePrimarySave(defaultHeroName: String): Result<CampaignSave> =
-                    Result.success(saveFlow.value!!)
-                override suspend fun saveProgress(save: CampaignSave): Result<Unit> {
-                    if (blockFirstProgress.compareAndSet(true, false)) {
-                        releaseFirstProgress.await()
-                    }
-                    savedProgress += save
-                    return Result.success(Unit)
-                }
-                override suspend fun saveUpgrades(save: CampaignSave): Result<Unit> {
-                    savedUpgrades += save
-                    upgradeRecorded.complete(Unit)
-                    return Result.success(Unit)
-                }
-                override suspend fun resetCampaign(heroName: String): Result<Unit> {
-                    saveFlow.value = CampaignSave(
-                        id = CampaignRepository.PRIMARY_CAMPAIGN_ID,
-                        heroName = heroName,
-                        currentZoneId = "TOWN_HAVEN",
-                        discoveredZones = listOf("TOWN_HAVEN")
-                    )
-                    resetDone.complete(Unit)
-                    return Result.success(Unit)
-                }
-            }
-
-            vm = GameViewModel(repository = fakeRepo)
-            vm.setGameplayForegrounded(false)
-
-            // 1. Hold saveMutex on first fastTravel; queue purchaseUpgrade, then update latestSave via second fastTravel.
-            vm.fastTravelTo("NORTH_1")
-            vm.purchaseUpgrade(UpgradeStat.VITAL)
-            vm.fastTravelTo("SOUTH_1")
-            releaseFirstProgress.complete(Unit)
-            upgradeRecorded.await()
-
-            assertEquals(1, savedUpgrades.size)
-            assertEquals("SOUTH_1", savedUpgrades.first().currentZoneId)
-            assertEquals(1L, savedUpgrades.first().vitalRank)
-
-            // 2. Verify resetCampaign invalidates queued pre-reset writes so old state cannot overwrite reset.
-            val blockBeforeReset = CompletableDeferred<Unit>()
-            val preResetSaveRepo = object : CampaignRepository by fakeRepo {
-                private val holdOnce = AtomicBoolean(true)
-                override suspend fun saveProgress(save: CampaignSave): Result<Unit> {
-                    if (holdOnce.compareAndSet(true, false)) {
-                        blockBeforeReset.await()
-                    }
-                    savedProgress += save
-                    return Result.success(Unit)
-                }
-            }
-            val vm2 = GameViewModel(repository = preResetSaveRepo)
-            try {
-                vm2.setGameplayForegrounded(false)
-                val progressBeforeReset = savedProgress.size
-                vm2.fastTravelTo("NORTH_1") // holds mutex
-                vm2.fastTravelTo("SOUTH_1") // queued at epoch 0
-                vm2.resetCampaign()         // advances epoch to 1
-                blockBeforeReset.complete(Unit)
-                resetDone.await()
-
-                assertEquals("TOWN_HAVEN", saveFlow.value?.currentZoneId)
-                assertEquals(0L, saveFlow.value?.aetherShards)
-                assertEquals(0L, saveFlow.value?.vitalRank)
-                // Only the already-in-flight write completed; the queued SOUTH_1 write was skipped.
-                assertEquals(progressBeforeReset + 1, savedProgress.size)
-                assertEquals("NORTH_1", savedProgress.last().currentZoneId)
-            } finally {
-                vm2.setGameplayForegrounded(false)
-            }
-        } finally {
-            vm?.setGameplayForegrounded(false)
-            Dispatchers.resetMain()
-        }
-    }
 }

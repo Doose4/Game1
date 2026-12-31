@@ -1,6 +1,5 @@
 package com.example
 
-import com.example.data.CampaignSave
 import com.example.game.CombatSlot
 import com.example.game.DebugTrainingRoom
 import com.example.game.EarthProgressionSession
@@ -13,7 +12,6 @@ import com.example.game.GroundEffectKind
 import com.example.game.TrainingCombat
 import com.example.game.TrainingEncounter
 import com.example.game.Vec2
-import com.example.game.ZoneId
 import com.example.game.combat.CombatKeyGesture
 import com.example.game.combat.DamageRandomSource
 import com.example.game.combat.EarthAbility
@@ -34,26 +32,13 @@ import org.junit.Test
 class EarthTrainerPeonProgressionTest {
 
     private fun enterTrainingEngine(
-        roll: Double = 0.5,
-        save: CampaignSave = CampaignSave(currentZoneId = ZoneId.TOWN_HAVEN.name)
+        roll: Double = 0.5
     ): GameEngine {
         val engine = GameEngine(
-            initialSave = save,
             initialDebugTrainingRoomEnabled = true,
             neutralDamageRandomSource = DamageRandomSource { roll }
         )
-        engine.setMoveInput(Vec2(0f, -1f))
-        var entered = false
-        repeat(120) {
-            if (!entered) {
-                engine.tick(0.04f)
-                if (engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) {
-                    engine.setMoveInput(Vec2.Zero)
-                    entered = true
-                }
-            }
-        }
-        assertTrue("Expected to enter DEBUG_TRAINING", entered)
+        assertEquals(DebugTrainingRoom.ZONE_ID, engine.snapshot().zone.id)
         return engine
     }
 
@@ -339,7 +324,7 @@ class EarthTrainerPeonProgressionTest {
                 sawEnemyTelegraph = engine.snapshot().groundEffects.any {
                     !it.fromPlayer && (
                         it.kind == GroundEffectKind.RECT_PREP ||
-                            it.kind == GroundEffectKind.SPELL_TELEGRAPH
+                            it.kind == GroundEffectKind.TELEGRAPH
                         )
                 }
             }
@@ -358,7 +343,7 @@ class EarthTrainerPeonProgressionTest {
         val remainingEnemyTelegraphs = engine.snapshot().groundEffects.filter {
             !it.fromPlayer && (
                 it.kind == GroundEffectKind.RECT_PREP ||
-                    it.kind == GroundEffectKind.SPELL_TELEGRAPH
+                    it.kind == GroundEffectKind.TELEGRAPH
                 )
         }
         assertTrue("Enemy telegraphs must be cleaned up on interrupt/death", remainingEnemyTelegraphs.isEmpty())
@@ -370,19 +355,9 @@ class EarthTrainerPeonProgressionTest {
         engine.setTrainingCharacterLevelPreset(50)
         engine.selectTrainingEncounter(TrainingEncounter.EARTH_TRAINER)
 
-        val exitPos = engine.snapshot().zone.exits.first().position
+        assertTrue("Standalone Training Grounds has no world exits", engine.snapshot().zone.exits.isEmpty())
         assertTrue("Trainer encounter must lock room exit", engine.snapshot().isTrainingRoomExitLocked)
         assertNull("Locked exit must hide nearbyExit", engine.snapshot().nearbyExit)
-
-        // Walking directly onto the exit while Trainer lives must NOT leave the room.
-        val farTrainer = engine.snapshot().enemies.single().copy(position = Vec2(430f, 180f))
-        engine.loadDebugTrainingZoneForTest(
-            targetZone = DebugTrainingRoom.createDefinition(),
-            spawnPos = exitPos,
-            extraEnemies = listOf(farTrainer)
-        )
-        stepSeconds(engine, 0.3f)
-        assertEquals(DebugTrainingRoom.ZONE_ID, engine.snapshot().zone.id)
 
         // Switching to Wolf unlocks exit.
         engine.selectTrainingEncounter(TrainingEncounter.WOLF)
@@ -409,8 +384,7 @@ class EarthTrainerPeonProgressionTest {
 
     @Test
     fun earthProgression_fullTwoEncounterFlow_rewardsDeduplicationAndIsolation() {
-        val initialSave = CampaignSave(currentZoneId = ZoneId.TOWN_HAVEN.name)
-        val engine = enterTrainingEngine(roll = 0.5, save = initialSave)
+        val engine = enterTrainingEngine(roll = 0.5)
         engine.selectTrainingEncounter(TrainingEncounter.EARTH_PROGRESSION)
 
         // Start: Lv 2, Neutral only, Earth locked.
@@ -578,7 +552,7 @@ class EarthTrainerPeonProgressionTest {
             val toEnemy = enemy.position - snap.playerPos
             val dist = toEnemy.length()
             val enemyTelegraphActive = snap.groundEffects.any {
-                !it.fromPlayer && (it.kind == GroundEffectKind.RECT_PREP || it.kind == GroundEffectKind.SPELL_TELEGRAPH)
+                !it.fromPlayer && (it.kind == GroundEffectKind.RECT_PREP || it.kind == GroundEffectKind.TELEGRAPH)
             }
             if (enemyTelegraphActive) {
                 val perp = Vec2(-toEnemy.y, toEnemy.x).normalized()
@@ -613,7 +587,7 @@ class EarthTrainerPeonProgressionTest {
             val toEnemy = enemy.position - snap.playerPos
             val dist = toEnemy.length()
             val danger = snap.groundEffects.any {
-                !it.fromPlayer && (it.kind == GroundEffectKind.RECT_PREP || it.kind == GroundEffectKind.SPELL_TELEGRAPH)
+                !it.fromPlayer && (it.kind == GroundEffectKind.RECT_PREP || it.kind == GroundEffectKind.TELEGRAPH)
             } || snap.projectiles.any { it.isEnemyTrainingProjectile }
             if (danger) {
                 val perp = Vec2(-toEnemy.y, toEnemy.x).normalized()

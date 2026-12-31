@@ -8,7 +8,6 @@ import com.example.data.AdventureLoadState
 import com.example.data.AdventurePermanentState
 import com.example.data.AdventureResumeState
 import com.example.data.AdventureTransactionRunner
-import com.example.data.CampaignSave
 import com.example.data.RoomAdventureRepository
 import com.example.data.SavedCharmRecord
 import com.example.data.SavedTrainingCounters
@@ -18,7 +17,6 @@ import com.example.game.EngineEvent
 import com.example.game.GameEngine
 import com.example.game.TrainingEncounter
 import com.example.game.Vec2
-import com.example.game.ZoneId
 import com.example.game.adventure.AdventureSafetyContext
 import com.example.game.adventure.AdventureSessionController
 import com.example.game.adventure.AdventureSessionEventResult
@@ -66,24 +64,14 @@ class GateA6CorrectnessTest {
 
     private fun enterTrainingOpeningSequence(seedRoll: Double = 0.5): GameEngine {
         val engine = GameEngine(
-            initialSave = CampaignSave(currentZoneId = ZoneId.TOWN_HAVEN.name, aetherShards = 55),
             initialDebugTrainingRoomEnabled = true,
             neutralDamageRandomSource = DamageRandomSource { seedRoll }
         )
-        engine.setMoveInput(Vec2(0f, -1f))
-        var guard = 0
-        while (guard < 120) {
-            guard++
-            engine.tick(0.04f)
-            if (engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) {
-                engine.setMoveInput(Vec2.Zero)
-                check(engine.selectTrainingEncounter(TrainingEncounter.OPENING_SEQUENCE)) {
-                    "Failed to select OPENING_SEQUENCE"
-                }
-                return engine
-            }
+        check(engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) { "Failed to enter DEBUG_TRAINING" }
+        check(engine.selectTrainingEncounter(TrainingEncounter.OPENING_SEQUENCE)) {
+            "Failed to select OPENING_SEQUENCE"
         }
-        error("Failed to enter DEBUG_TRAINING")
+        return engine
     }
 
     @Test

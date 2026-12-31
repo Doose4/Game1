@@ -30,16 +30,13 @@ interface DialogueRegistry {
 
 class MapDialogueRegistry(
     entries: List<DialogueEntry>,
-    expectedRefs: List<DialogueInteractableRef> = WorldZones.dialogueInteractableRefs()
+    expectedRefs: List<DialogueInteractableRef> = emptyList()
 ) : DialogueRegistry {
     override val allEntries: List<DialogueEntry> = entries.toList()
     private val byId: Map<String, DialogueEntry>
     private val byInteractableId: Map<String, DialogueEntry>
 
     init {
-        require(allEntries.isNotEmpty()) {
-            "DialogueRegistry must not be empty."
-        }
         val idMap = LinkedHashMap<String, DialogueEntry>(allEntries.size)
         val interactableMap = LinkedHashMap<String, DialogueEntry>(allEntries.size)
         val seenLoreFlags = HashSet<String>()
@@ -65,18 +62,20 @@ class MapDialogueRegistry(
             require(interactableMap.put(entry.interactableId, entry) == null) {
                 "Duplicate dialogue interactableId '${entry.interactableId}'."
             }
-            val expectedRef = refByInteractable[entry.interactableId]
-                ?: throw IllegalArgumentException(
-                    "Unknown interactable reference '${entry.interactableId}' in dialogue entry '${entry.id}'."
-                )
-            require(entry.zoneId.isNotBlank()) {
-                "Dialogue entry '${entry.id}' zoneId must not be blank."
-            }
-            require(entry.zoneId == expectedRef.zoneId) {
-                "Dialogue entry '${entry.id}' zoneId '${entry.zoneId}' does not match expected '${expectedRef.zoneId}'."
-            }
-            require(entry.category == expectedRef.category) {
-                "Dialogue entry '${entry.id}' category '${entry.category.name}' does not match expected '${expectedRef.category.name}'."
+            if (expectedRefs.isNotEmpty()) {
+                val expectedRef = refByInteractable[entry.interactableId]
+                    ?: throw IllegalArgumentException(
+                        "Unknown interactable reference '${entry.interactableId}' in dialogue entry '${entry.id}'."
+                    )
+                require(entry.zoneId.isNotBlank()) {
+                    "Dialogue entry '${entry.id}' zoneId must not be blank."
+                }
+                require(entry.zoneId == expectedRef.zoneId) {
+                    "Dialogue entry '${entry.id}' zoneId '${entry.zoneId}' does not match expected '${expectedRef.zoneId}'."
+                }
+                require(entry.category == expectedRef.category) {
+                    "Dialogue entry '${entry.id}' category '${entry.category.name}' does not match expected '${expectedRef.category.name}'."
+                }
             }
             val loreFlag = entry.loreFlagId
             if (loreFlag != null) {
@@ -117,13 +116,10 @@ class MapDialogueRegistry(
 }
 
 object DialogueCatalog : DialogueRegistry {
-    val builtinEntries: List<DialogueEntry> = WorldZones.builtinDialogueEntries()
-
-    private val builtinRegistry: MapDialogueRegistry =
-        MapDialogueRegistry(builtinEntries, WorldZones.builtinDialogueRefs())
+    private val emptyRegistry: MapDialogueRegistry = MapDialogueRegistry(emptyList(), emptyList())
 
     @Volatile
-    private var activeRegistry: MapDialogueRegistry = builtinRegistry
+    private var activeRegistry: MapDialogueRegistry = emptyRegistry
 
     @Volatile
     var activeSource: DialogueCatalogSource = DialogueCatalogSource.BUILTIN_FALLBACK
@@ -144,17 +140,15 @@ object DialogueCatalog : DialogueRegistry {
     @Synchronized
     fun installLoadedEntries(
         entries: List<DialogueEntry>,
-        expectedRefs: List<DialogueInteractableRef> = WorldZones.dialogueInteractableRefs()
+        expectedRefs: List<DialogueInteractableRef> = emptyList()
     ) {
         activeRegistry = MapDialogueRegistry(entries, expectedRefs)
         activeSource = DialogueCatalogSource.ASSET_JSON
-        WorldZones.refreshDialogueOverlays()
     }
 
     @Synchronized
     fun resetToFallback() {
-        activeRegistry = builtinRegistry
+        activeRegistry = emptyRegistry
         activeSource = DialogueCatalogSource.BUILTIN_FALLBACK
-        WorldZones.refreshDialogueOverlays()
     }
 }

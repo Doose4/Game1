@@ -5,8 +5,6 @@ import com.example.game.ObstacleKind
 import com.example.game.ObstacleRect
 import com.example.game.RoomRect
 import com.example.game.Vec2
-import com.example.game.WorldZones
-import com.example.game.ZoneId
 import com.example.ui.TEMP_EARTH_FLOOR_TILE_WORLD_SIZE
 import com.example.ui.WorldFloorTextureTransform
 import com.example.ui.createTempEarthFloorBrush
@@ -27,17 +25,17 @@ class TempEarthFloorTextureTest {
 
     @Test
     fun experimentalTexture_targetsOnlySouth2InDebugBuilds() {
-        assertTrue(shouldUseTempEarthFloorTexture(ZoneId.SOUTH_2.name, isDebugBuild = true, experimentEnabled = true))
+        assertTrue(shouldUseTempEarthFloorTexture("SOUTH_2", isDebugBuild = true, experimentEnabled = true))
 
         val otherZones = listOf(
-            ZoneId.TOWN_HAVEN.name,
-            ZoneId.NORTH_1.name,
-            ZoneId.EAST_1.name,
-            ZoneId.WEST_1.name,
-            ZoneId.SOUTH_1.name,
-            ZoneId.SOUTH_3.name,
-            ZoneId.SOUTH_4.name,
-            ZoneId.FINAL_SANCTUM.name,
+            "TOWN_HAVEN",
+            "13.1.01",
+            "EAST_1",
+            "WEST_1",
+            "SOUTH_1",
+            "SOUTH_3",
+            "SOUTH_4",
+            "FINAL_SANCTUM",
             "CUSTOM_JSON_ZONE"
         )
         for (zoneId in otherZones) {
@@ -48,8 +46,8 @@ class TempEarthFloorTextureTest {
         }
 
         // Disabled in release builds and when override switch is false
-        assertFalse(shouldUseTempEarthFloorTexture(ZoneId.SOUTH_2.name, isDebugBuild = false, experimentEnabled = true))
-        assertFalse(shouldUseTempEarthFloorTexture(ZoneId.SOUTH_2.name, isDebugBuild = true, experimentEnabled = false))
+        assertFalse(shouldUseTempEarthFloorTexture("SOUTH_2", isDebugBuild = false, experimentEnabled = true))
+        assertFalse(shouldUseTempEarthFloorTexture("SOUTH_2", isDebugBuild = true, experimentEnabled = false))
     }
 
     @Test
@@ -79,17 +77,21 @@ class TempEarthFloorTextureTest {
     }
 
     @Test
-    fun worldFloorTransform_preservesPhaseAcrossAdjacentSouth2RectsAndRepeatsDeterministically() {
-        val south2 = WorldZones.get(ZoneId.SOUTH_2)
+    fun worldFloorTransform_preservesPhaseAcrossAdjacentRectsAndRepeatsDeterministically() {
+        val rects = listOf(
+            RoomRect(200f, 70f, 460f, 270f),
+            RoomRect(330f, 300f, 200f, 240f),
+            RoomRect(140f, 500f, 580f, 370f)
+        )
         val transform = WorldFloorTextureTransform(bitmapWidthPx = 256, bitmapHeightPx = 256)
 
-        // Shared points across SOUTH_2's overlapping walkableRects
+        // Shared points across overlapping walkableRects
         val upperToHall = Vec2(430f, 320f)
         val hallToArena = Vec2(430f, 520f)
-        assertTrue(south2.walkableRects[0].contains(upperToHall))
-        assertTrue(south2.walkableRects[1].contains(upperToHall))
-        assertTrue(south2.walkableRects[1].contains(hallToArena))
-        assertTrue(south2.walkableRects[2].contains(hallToArena))
+        assertTrue(rects[0].contains(upperToHall))
+        assertTrue(rects[1].contains(upperToHall))
+        assertTrue(rects[1].contains(hallToArena))
+        assertTrue(rects[2].contains(hallToArena))
 
         // Repeat period equals tileWorldWidth/Height (140 world units) in both positive and negative directions
         val baseUv = transform.sampleNormalizedUv(upperToHall.x, upperToHall.y)
@@ -124,26 +126,4 @@ class TempEarthFloorTextureTest {
         assertNotNull("Expected ShaderBrush to be constructed from imported drawable", brush)
     }
 
-    @Test
-    fun south2CollisionGeometry_remainsUnchanged() {
-        val south2 = WorldZones.get(ZoneId.SOUTH_2)
-        assertEquals(
-            listOf(
-                RoomRect(200f, 70f, 460f, 270f),
-                RoomRect(330f, 300f, 200f, 240f),
-                RoomRect(140f, 500f, 580f, 370f)
-            ),
-            south2.walkableRects
-        )
-        assertEquals(
-            listOf(
-                ObstacleRect(250f, 630f, 64f, 64f, ObstacleKind.STONE_PILLAR),
-                ObstacleRect(550f, 630f, 64f, 64f, ObstacleKind.STONE_PILLAR)
-            ),
-            south2.obstacles
-        )
-        assertTrue(south2.walkableRects.any { it.contains(Vec2(430f, 130f)) })
-        assertFalse(south2.walkableRects.any { it.contains(Vec2(50f, 50f)) })
-        assertFalse(south2.walkableRects.any { it.contains(Vec2(150f, 200f)) })
-    }
 }

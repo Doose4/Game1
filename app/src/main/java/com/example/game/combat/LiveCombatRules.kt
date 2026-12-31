@@ -5,8 +5,7 @@ import com.example.game.ElementType
 /**
  * Shared cooldown calculation for the revised multi-element live combat system.
  *
- * Pure Kotlin and independent of `DEBUG_TRAINING`, Android, and legacy
- * `DamageCalculator.computeSpellCooldowns`.
+ * Pure Kotlin and independent of `DEBUG_TRAINING` and Android.
  */
 object LiveAbilityCooldownCalculator {
     const val OTHER_EQUIPPED_COOLDOWN_FACTOR: Float = 0.5f

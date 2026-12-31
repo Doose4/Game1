@@ -17,17 +17,21 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
-import com.example.data.CampaignSave
 import com.example.data.UserSettings
 import com.example.game.CombatLoadout
 import com.example.game.DebugTrainingRoom
+import com.example.game.FrameTimingSnapshot
 import com.example.game.GameEngine
 import com.example.game.TrainingEncounter
 import com.example.game.Vec2
-import com.example.game.ZoneId
+import com.example.game.combat.TrainingAbilityPreset
+import com.example.game.equipment.EquipmentChangePermission
+import com.example.game.equipment.EquipmentLoadout
 import com.example.ui.GameHud
-import com.example.ui.GameModal
-import com.example.ui.GameModalOverlay
+import com.example.ui.TrainingGroundsMenuDialog
+import com.example.ui.rendering.CharacterPresentationMode
+import com.example.ui.rendering.HoodAppearance
+import com.example.ui.rendering.VisualCacheStats
 import com.example.ui.VerticalStatusBar
 import com.example.ui.formatComposureBadgeSeconds
 import com.example.ui.resolveVerticalStatusBarAlpha
@@ -52,22 +56,11 @@ class TrainingHudRevisionTest {
         trainingHp: Int = 10,
         composureSec: Float = 0f
     ) = GameEngine(
-        initialSave = CampaignSave(currentZoneId = ZoneId.TOWN_HAVEN.name, aetherShards = 42),
         initialDebugTrainingRoomEnabled = true
-    ).let { engine ->
-        engine.setMoveInput(Vec2(0f, -1f))
-        repeat(100) {
-            engine.tick(0.04f)
-            if (engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) {
-                engine.setMoveInput(Vec2.Zero)
-                return@repeat
-            }
-        }
-        engine.snapshot().copy(
-            trainingPlayerHp = trainingHp,
-            composureRemainingSec = composureSec
-        )
-    }
+    ).snapshot().copy(
+        trainingPlayerHp = trainingHp,
+        composureRemainingSec = composureSec
+    )
 
     @Test
     fun composureBadgeFormatter_roundsUpWholeSecondsAndHidesAtZero() {
@@ -132,10 +125,8 @@ class TrainingHudRevisionTest {
             VeiledCompassTheme {
                 GameHud(
                     frame = frame,
-                    save = CampaignSave(aetherShards = 42),
                     onMoveInput = {},
                     onSelectElement = {},
-                    onCastSpell = { _, _ -> },
                     onInteract = {},
                     onOpenMenu = { menuClicks++ },
                     combatLoadout = CombatLoadout.initial(),
@@ -194,29 +185,47 @@ class TrainingHudRevisionTest {
         var dismissed = false
         composeRule.setContent {
             VeiledCompassTheme {
-                GameModalOverlay(
-                    modal = GameModal.TrainingEncounterSelector,
-                    save = CampaignSave(),
+                TrainingGroundsMenuDialog(
                     userSettings = UserSettings(),
-                    upgradeCostFn = { 0 },
-                    onPurchaseUpgrade = {},
-                    onFastTravel = {},
+                    activeTrainingEncounter = TrainingEncounter.ONE_RAT,
+                    trainingProgression = null,
+                    selectedTrainingCharacterLevel = 0,
+                    selectedTrainingAbilityPreset = TrainingAbilityPreset.NEUTRAL_ONLY,
+                    earthProgression = null,
+                    debugProgressionSnapshot = null,
+                    frameTimingSnapshot = FrameTimingSnapshot(),
+                    visualCacheStats = VisualCacheStats(),
+                    equipmentLoadout = EquipmentLoadout(),
+                    equipmentPermission = EquipmentChangePermission.ALLOWED,
+                    debugCharacterPresentationMode = CharacterPresentationMode.GEOMETRIC,
+                    debugHoodAppearance = HoodAppearance.HOOD_DOWN,
+                    onSelectTrainingEncounter = { selected = it },
+                    onSelectTrainingCharacterLevel = {},
+                    onSelectTrainingAbilityPreset = {},
+                    onAdvanceEarthProgressionToPeon = {},
+                    onSpawnEarthProgressionPracticeTarget = {},
+                    onSetEarthMaceOwned = {},
+                    onEquipEarthMace = {},
+                    onUnequipWeapon = {},
+                    onSelectDebugCharacterPresentationMode = {},
+                    onSelectDebugHoodAppearance = {},
+                    onSetFrameTimingEnabled = {},
+                    onResetFrameTiming = {},
                     onUpdateSfxVolume = {},
                     onUpdateTextScale = {},
                     onUpdateKitingAutoAim = {},
-                    onResetCampaign = {},
-                    onDismiss = { dismissed = true },
-                    activeTrainingEncounter = TrainingEncounter.ONE_RAT,
-                    onSelectTrainingEncounter = { selected = it }
+                    onUpdateVibrationEnabled = {},
+                    onReturnToTitle = {},
+                    onDismiss = { dismissed = true }
                 )
             }
         }
 
-        composeRule.onNodeWithTag("training_encounter_modal").assertIsDisplayed()
-        composeRule.onNodeWithTag("training_encounter_TRAINING_TARGET").assertIsDisplayed()
-        composeRule.onNodeWithTag("training_encounter_ONE_RAT").assertIsDisplayed()
-        composeRule.onNodeWithTag("training_encounter_TWO_RATS").assertIsDisplayed()
-        composeRule.onNodeWithTag("training_encounter_WOLF").assertIsDisplayed()
+        composeRule.onNodeWithTag("training_menu_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("training_encounter_TRAINING_TARGET").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("training_encounter_ONE_RAT").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("training_encounter_TWO_RATS").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("training_encounter_WOLF").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("training_encounter_OPENING_SEQUENCE").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Active").assertIsDisplayed()
         assertTrue(composeRule.onAllNodesWithTag("training_progression_summary").fetchSemanticsNodes().isEmpty())
@@ -253,29 +262,47 @@ class TrainingHudRevisionTest {
         )
         composeRule.setContent {
             VeiledCompassTheme {
-                GameModalOverlay(
-                    modal = GameModal.TrainingEncounterSelector,
-                    save = CampaignSave(),
+                TrainingGroundsMenuDialog(
                     userSettings = UserSettings(),
-                    upgradeCostFn = { 0 },
-                    onPurchaseUpgrade = {},
-                    onFastTravel = {},
+                    activeTrainingEncounter = TrainingEncounter.OPENING_SEQUENCE,
+                    trainingProgression = summary,
+                    selectedTrainingCharacterLevel = 1,
+                    selectedTrainingAbilityPreset = TrainingAbilityPreset.NEUTRAL_ONLY,
+                    earthProgression = null,
+                    debugProgressionSnapshot = null,
+                    frameTimingSnapshot = FrameTimingSnapshot(),
+                    visualCacheStats = VisualCacheStats(),
+                    equipmentLoadout = EquipmentLoadout(),
+                    equipmentPermission = EquipmentChangePermission.ALLOWED,
+                    debugCharacterPresentationMode = CharacterPresentationMode.GEOMETRIC,
+                    debugHoodAppearance = HoodAppearance.HOOD_DOWN,
+                    onSelectTrainingEncounter = {},
+                    onSelectTrainingCharacterLevel = {},
+                    onSelectTrainingAbilityPreset = {},
+                    onAdvanceEarthProgressionToPeon = {},
+                    onSpawnEarthProgressionPracticeTarget = {},
+                    onSetEarthMaceOwned = {},
+                    onEquipEarthMace = {},
+                    onUnequipWeapon = {},
+                    onSelectDebugCharacterPresentationMode = {},
+                    onSelectDebugHoodAppearance = {},
+                    onSetFrameTimingEnabled = {},
+                    onResetFrameTiming = {},
                     onUpdateSfxVolume = {},
                     onUpdateTextScale = {},
                     onUpdateKitingAutoAim = {},
-                    onResetCampaign = {},
-                    onDismiss = {},
-                    activeTrainingEncounter = TrainingEncounter.OPENING_SEQUENCE,
-                    trainingProgression = summary
+                    onUpdateVibrationEnabled = {},
+                    onReturnToTitle = {},
+                    onDismiss = {}
                 )
             }
         }
 
         composeRule.onNodeWithTag("training_progression_summary").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Opening Progression · Sequence Complete").assertIsDisplayed()
-        composeRule.onNodeWithText("Char Lv 1 · 110 XP  |  Neutral Lv 2 · 320 XP").assertIsDisplayed()
-        composeRule.onNodeWithText("HP 14/14 · Def 11.20 · Close 11.20 · Far 11.20").assertIsDisplayed()
-        composeRule.onNodeWithText("Training HP 3 · Def 0 · Close 1 · Far 0 (Total 4)").assertIsDisplayed()
+        composeRule.onNodeWithText("Opening Progression · Sequence Complete").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Char Lv 1 · 110 XP  |  Neutral Lv 2 · 320 XP").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("HP 14/14 · Def 11.20 · Close 11.20 · Far 11.20").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Training HP 3 · Def 0 · Close 1 · Far 0 (Total 4)").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -314,10 +341,8 @@ class TrainingHudRevisionTest {
             VeiledCompassTheme {
                 GameHud(
                     frame = frame,
-                    save = CampaignSave(aetherShards = 42),
                     onMoveInput = {},
                     onSelectElement = {},
-                    onCastSpell = { _, _ -> },
                     onInteract = {},
                     onOpenMenu = {},
                     combatLoadout = CombatLoadout.initial(),

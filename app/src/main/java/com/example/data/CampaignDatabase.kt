@@ -10,64 +10,9 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
-import androidx.room.TypeConverter
-import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
-
-@Entity(tableName = "campaigns")
-data class CampaignEntity(
-    @PrimaryKey val id: String = CampaignRepository.PRIMARY_CAMPAIGN_ID,
-    val heroName: String = "Wanderer",
-    val currentZoneId: String = "TOWN_HAVEN",
-    val aetherShards: Long = 0L,
-    val vitalRank: Long = 0L,
-    val hasteRank: Long = 0L,
-    val powerRank: Long = 0L,
-    val unlockedSigils: List<String> = emptyList(),
-    val defeatedBosses: List<String> = emptyList(),
-    val discoveredZones: List<String> = listOf("TOWN_HAVEN"),
-    val discoveredLore: List<String> = emptyList(),
-    val campaignCompleted: Boolean = false,
-    val defeatsCount: Long = 0L,
-    val updatedAtMs: Long = System.currentTimeMillis()
-) {
-    fun toDomain(): CampaignSave = CampaignSave(
-        id = id,
-        heroName = heroName,
-        currentZoneId = currentZoneId,
-        aetherShards = aetherShards,
-        vitalRank = vitalRank,
-        hasteRank = hasteRank,
-        powerRank = powerRank,
-        unlockedSigils = unlockedSigils,
-        defeatedBosses = defeatedBosses,
-        discoveredZones = discoveredZones,
-        discoveredLore = discoveredLore,
-        campaignCompleted = campaignCompleted,
-        defeatsCount = defeatsCount
-    )
-
-    companion object {
-        fun fromDomain(save: CampaignSave): CampaignEntity = CampaignEntity(
-            id = save.id.ifBlank { CampaignRepository.PRIMARY_CAMPAIGN_ID },
-            heroName = save.heroName.trim().ifEmpty { "Wanderer" }.take(30),
-            currentZoneId = save.currentZoneId,
-            aetherShards = save.aetherShards.coerceIn(0L, 1_000_000L),
-            vitalRank = save.vitalRank.coerceIn(0L, 10L),
-            hasteRank = save.hasteRank.coerceIn(0L, 10L),
-            powerRank = save.powerRank.coerceIn(0L, 10L),
-            unlockedSigils = save.unlockedSigils.distinct(),
-            defeatedBosses = save.defeatedBosses.distinct(),
-            discoveredZones = save.discoveredZones.distinct(),
-            discoveredLore = save.discoveredLore.distinct(),
-            campaignCompleted = save.campaignCompleted,
-            defeatsCount = save.defeatsCount.coerceIn(0L, 10_000L),
-            updatedAtMs = System.currentTimeMillis()
-        )
-    }
-}
 
 @Entity(tableName = "adventures")
 data class AdventureEntity(
@@ -78,28 +23,6 @@ data class AdventureEntity(
     val resumeStateJson: String,
     val updatedAtMs: Long
 )
-
-class CampaignTypeConverters {
-    @TypeConverter
-    fun fromStringList(list: List<String>): String =
-        list.filter { it.isNotBlank() }.joinToString(separator = "|")
-
-    @TypeConverter
-    fun toStringList(raw: String): List<String> =
-        if (raw.isBlank()) emptyList() else raw.split("|").filter { it.isNotBlank() }
-}
-
-@Dao
-interface CampaignDao {
-    @Query("SELECT * FROM campaigns WHERE id = :id LIMIT 1")
-    fun observeCampaign(id: String): Flow<CampaignEntity?>
-
-    @Query("SELECT * FROM campaigns WHERE id = :id LIMIT 1")
-    suspend fun getCampaign(id: String): CampaignEntity?
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertCampaign(entity: CampaignEntity)
-}
 
 @Dao
 interface AdventureDao {
@@ -135,13 +58,11 @@ interface AdventureDao {
 }
 
 @Database(
-    entities = [CampaignEntity::class, AdventureEntity::class],
-    version = 2,
+    entities = [AdventureEntity::class],
+    version = 3,
     exportSchema = true
 )
-@TypeConverters(CampaignTypeConverters::class)
 abstract class VeiledCompassDatabase : RoomDatabase() {
-    abstract fun campaignDao(): CampaignDao
     abstract fun adventureDao(): AdventureDao
 
     companion object {
@@ -149,7 +70,7 @@ abstract class VeiledCompassDatabase : RoomDatabase() {
 
         /**
          * Non-destructive v1 -> v2 migration adding the independent `adventures` table.
-         * Leaves the legacy `campaigns` table, its records, and SharedPreferences untouched.
+         * Preserves existing installs upgrading through v1 -> v2 -> v3.
          */
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -169,6 +90,16 @@ abstract class VeiledCompassDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Explicit v2 -> v3 migration retiring the obsolete legacy `campaigns` table.
+         * All existing `adventures` rows remain completely untouched.
+         */
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS `campaigns`")
+            }
+        }
+
         @Volatile
         private var instance: VeiledCompassDatabase? = null
 
@@ -179,7 +110,7 @@ abstract class VeiledCompassDatabase : RoomDatabase() {
                     VeiledCompassDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

@@ -7,12 +7,10 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
-import com.example.data.CampaignSave
 import com.example.game.CombatLoadout
 import com.example.game.DebugTrainingRoom
 import com.example.game.GameEngine
 import com.example.game.Vec2
-import com.example.game.ZoneId
 import com.example.game.combat.NeutralAbility
 import com.example.ui.GameHud
 import com.example.ui.theme.VeiledCompassTheme
@@ -33,19 +31,8 @@ class VirtualJoystickGestureTest {
     val composeRule = createComposeRule()
 
     private fun trainingFrame() = GameEngine(
-        initialSave = CampaignSave(currentZoneId = ZoneId.TOWN_HAVEN.name, aetherShards = 42),
         initialDebugTrainingRoomEnabled = true
-    ).let { engine ->
-        engine.setMoveInput(Vec2(0f, -1f))
-        repeat(100) {
-            engine.tick(0.04f)
-            if (engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) {
-                engine.setMoveInput(Vec2.Zero)
-                return@repeat
-            }
-        }
-        engine.snapshot()
-    }
+    ).snapshot()
 
     @Test
     fun touchOffCenter_movesImmediatelyWithoutDrag_andCenterDeadzoneStaysZero() {
@@ -55,10 +42,8 @@ class VirtualJoystickGestureTest {
             VeiledCompassTheme {
                 GameHud(
                     frame = frame,
-                    save = CampaignSave(),
                     onMoveInput = { events.add(it) },
                     onSelectElement = {},
-                    onCastSpell = { _, _ -> },
                     onInteract = {},
                     onOpenMenu = {},
                     combatLoadout = CombatLoadout.initial(),
@@ -101,10 +86,8 @@ class VirtualJoystickGestureTest {
             VeiledCompassTheme {
                 GameHud(
                     frame = frame,
-                    save = CampaignSave(),
                     onMoveInput = { events.add(it) },
                     onSelectElement = {},
-                    onCastSpell = { _, _ -> },
                     onInteract = {},
                     onOpenMenu = {},
                     combatLoadout = CombatLoadout.initial(),
@@ -146,10 +129,8 @@ class VirtualJoystickGestureTest {
             VeiledCompassTheme {
                 GameHud(
                     frame = frame,
-                    save = CampaignSave(),
                     onMoveInput = { events.add(it) },
                     onSelectElement = {},
-                    onCastSpell = { _, _ -> },
                     onInteract = {},
                     onOpenMenu = {},
                     combatLoadout = CombatLoadout.initial(),
@@ -201,10 +182,8 @@ class VirtualJoystickGestureTest {
             VeiledCompassTheme {
                 GameHud(
                     frame = frame,
-                    save = CampaignSave(),
                     onMoveInput = { moveEvents.add(it) },
                     onSelectElement = {},
-                    onCastSpell = { _, _ -> },
                     onInteract = {},
                     onOpenMenu = {},
                     combatLoadout = CombatLoadout.initial(),
@@ -293,10 +272,8 @@ class VirtualJoystickGestureTest {
             VeiledCompassTheme {
                 GameHud(
                     frame = frame,
-                    save = CampaignSave(),
                     onMoveInput = { events.add(it) },
                     onSelectElement = {},
-                    onCastSpell = { _, _ -> },
                     onInteract = {},
                     onOpenMenu = {},
                     combatLoadout = CombatLoadout.initial(),

@@ -8,20 +8,17 @@ import androidx.compose.ui.test.performClick
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AdventureLoadState
-import com.example.data.CampaignEntity
-import com.example.data.CampaignSave
 import com.example.data.RoomAdventureRepository
-import com.example.data.RoomCampaignRepository
 import com.example.data.VeiledCompassDatabase
 import com.example.game.ElementType
 import com.example.game.GameEngine
 import com.example.game.OpeningAdventureRoom
 import com.example.game.TrainingEncounter
-import com.example.game.ZoneId
 import com.example.game.adventure.OverwriteConfirmationStep
 import com.example.game.combat.CombatKeyGesture
 import com.example.game.equipment.DebugEquipmentCatalog
 import com.example.game.progression.ExperienceCurve
+import com.example.ui.AppLoadState
 import com.example.ui.AppScreenMode
 import com.example.ui.DeveloperToolsDialog
 import com.example.ui.GameViewModel
@@ -90,7 +87,7 @@ class GateB01TransitionTest {
 
     private fun openDiskDb(file: File): VeiledCompassDatabase =
         Room.databaseBuilder(appContext, VeiledCompassDatabase::class.java, file.absolutePath)
-            .addMigrations(VeiledCompassDatabase.MIGRATION_1_2)
+            .addMigrations(VeiledCompassDatabase.MIGRATION_1_2, VeiledCompassDatabase.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
             .also { openDbs.add(it) }
@@ -105,43 +102,22 @@ class GateB01TransitionTest {
     }
 
     private fun createViewModel(db: VeiledCompassDatabase): GameViewModel {
-        val legacyRepo = RoomCampaignRepository(db.campaignDao())
         val adventureRepo = RoomAdventureRepository(
             database = db,
             ioDispatcher = Dispatchers.Unconfined
         )
         return GameViewModel(
-            repository = legacyRepo,
-            defaultHeroName = "Wanderer",
-            adventureRepository = adventureRepo
+            adventureRepository = adventureRepo,
+            defaultHeroName = "Wanderer"
         ).also { vm ->
-            awaitUntil { vm.loadState.value is com.example.ui.CampaignLoadState.Ready }
+            awaitUntil { vm.loadState.value is AppLoadState.Ready }
         }
     }
 
     @Test
-    fun newAdventureStartsInRoom13101WithApprovedStatsAndLeavesLegacyCampaignsUntouched() = runBlocking {
+    fun newAdventureStartsInRoom13101WithApprovedStatsOnCleanV3Schema() = runBlocking {
         val file = newDbFile("new_adventure")
         val db = openDiskDb(file)
-
-        // Pre-seed a legacy v1 campaign record to verify B0.1 preserves it without conversion or deletion.
-        val legacyEntity = CampaignEntity(
-            id = "primary_campaign",
-            heroName = "LegacyHero",
-            currentZoneId = ZoneId.TOWN_HAVEN.name,
-            aetherShards = 777L,
-            vitalRank = 2L,
-            hasteRank = 1L,
-            powerRank = 3L,
-            unlockedSigils = listOf("FIRE", "WATER"),
-            defeatedBosses = emptyList(),
-            discoveredZones = listOf("TOWN_HAVEN", "NORTH_1"),
-            discoveredLore = emptyList(),
-            campaignCompleted = true,
-            defeatsCount = 1L,
-            updatedAtMs = 123456L
-        )
-        db.campaignDao().upsertCampaign(legacyEntity)
 
         val vm = createViewModel(db)
         assertEquals(AppScreenMode.TITLE, vm.appScreenMode.value)
@@ -174,21 +150,13 @@ class GateB01TransitionTest {
         assertEquals(10, frame.trainingPlayerMaxHp)
         assertTrue(frame.isLiveNeutralCombatActive)
 
-        // Legacy table row must remain completely identical.
-        val legacyAfter = db.campaignDao().getCampaign("primary_campaign")
-        assertEquals(legacyEntity, legacyAfter)
-    }
-
-    @Test
-    fun freshInstallNeverCreatesLegacyCampaignRowWhenStartingAdventure() = runBlocking {
-        val file = newDbFile("fresh_no_legacy")
-        val db = openDiskDb(file)
-
-        val vm = createViewModel(db)
-        vm.startNewAdventure()
-        awaitUntil { vm.appScreenMode.value == AppScreenMode.ADVENTURE }
-
-        assertNull(db.campaignDao().getCampaign("primary_campaign"))
+        // Verify legacy `campaigns` table does not exist in v3 schema.
+        val cursor = db.openHelper.readableDatabase.query(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='campaigns'"
+        )
+        cursor.use {
+            assertFalse("Legacy campaigns table must not exist in v3 DB", it.moveToFirst())
+        }
         assertNotNull(db.adventureDao().getAdventure("primary_adventure"))
     }
 
@@ -321,9 +289,8 @@ class GateB01TransitionTest {
         vm.equipEarthMace()
         vm.selectTrainingCharacterLevel(10)
 
-        // No adventure or legacy save may be created.
+        // No adventure save may be created.
         assertEquals(AdventureLoadState.Empty, RoomAdventureRepository(db, ioDispatcher = Dispatchers.Unconfined).loadAdventure())
-        assertNull(db.campaignDao().getCampaign("primary_campaign"))
 
         vm.returnToTitleFromTraining()
         assertEquals(AppScreenMode.TITLE, vm.appScreenMode.value)
@@ -361,12 +328,7 @@ class GateB01TransitionTest {
         val record = (repo.loadAdventure() as AdventureLoadState.Loaded).record
 
         val engine = GameEngine(
-            initialSave = CampaignSave(
-                id = "TEST_ADV",
-                heroName = record.permanentState.heroName,
-                currentZoneId = ZoneId.TOWN_HAVEN.name,
-                discoveredZones = listOf(OpeningAdventureRoom.ROOM_ID)
-            ),
+            heroName = record.permanentState.heroName,
             initialDebugTrainingRoomEnabled = false
         )
         engine.enterAdventureRoom(record.permanentState, record.resumeState)

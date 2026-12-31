@@ -407,7 +407,7 @@ object MultiAttackEnemyCatalog {
         )
         EnemyAttackGeometry.GROUND_CIRCLE -> GroundEffectEntity(
             id = effectId,
-            kind = GroundEffectKind.SPELL_TELEGRAPH,
+            kind = GroundEffectKind.TELEGRAPH,
             element = ElementType.EARTH,
             position = circleTelegraphCenter(enemy, attack),
             radius = attack.radius,
@@ -419,7 +419,7 @@ object MultiAttackEnemyCatalog {
         )
         EnemyAttackGeometry.PROJECTILE -> GroundEffectEntity(
             id = effectId,
-            kind = GroundEffectKind.SPELL_TELEGRAPH,
+            kind = GroundEffectKind.TELEGRAPH,
             element = ElementType.EARTH,
             position = enemy.position + enemy.facing.normalized() * 24f,
             facing = enemy.facing.normalized(),
@@ -445,9 +445,9 @@ object MultiAttackEnemyCatalog {
         return when {
             effect.kind == GroundEffectKind.RECT_PREP && !effect.fromPlayer ->
                 effect.copy(position = enemy.position, facing = enemy.facing.normalized())
-            effect.kind == GroundEffectKind.SPELL_TELEGRAPH && attack.geometry == EnemyAttackGeometry.GROUND_CIRCLE ->
+            effect.kind == GroundEffectKind.TELEGRAPH && attack.geometry == EnemyAttackGeometry.GROUND_CIRCLE ->
                 effect.copy(position = circleTelegraphCenter(enemy, attack))
-            effect.kind == GroundEffectKind.SPELL_TELEGRAPH && attack.geometry == EnemyAttackGeometry.PROJECTILE ->
+            effect.kind == GroundEffectKind.TELEGRAPH && attack.geometry == EnemyAttackGeometry.PROJECTILE ->
                 effect.copy(
                     position = enemy.position + enemy.facing.normalized() * 24f,
                     facing = enemy.facing.normalized()

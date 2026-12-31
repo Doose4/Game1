@@ -1,6 +1,5 @@
 package com.example
 
-import com.example.data.CampaignSave
 import com.example.game.DebugTrainingRoom
 import com.example.game.ElementType
 import com.example.game.EngineEvent
@@ -10,7 +9,6 @@ import com.example.game.GroundEffectKind
 import com.example.game.TrainingCombat
 import com.example.game.TrainingEncounter
 import com.example.game.Vec2
-import com.example.game.ZoneId
 import com.example.game.combat.DamageRandomSource
 import com.example.game.combat.NeutralAbility
 import org.junit.Assert.assertEquals
@@ -27,21 +25,11 @@ class OpeningSequenceStabilityTest {
         val random = Random(seed)
         val rng = DamageRandomSource { random.nextDouble() }
         val engine = GameEngine(
-            initialSave = CampaignSave(currentZoneId = ZoneId.TOWN_HAVEN.name, aetherShards = 55),
             initialDebugTrainingRoomEnabled = true,
             neutralDamageRandomSource = rng
         )
-        engine.setMoveInput(Vec2(0f, -1f))
-        var guard = 0
-        while (guard < 120) {
-            guard++
-            engine.tick(0.04f)
-            if (engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) {
-                engine.setMoveInput(Vec2.Zero)
-                return engine
-            }
-        }
-        error("Failed to enter DEBUG_TRAINING")
+        check(engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) { "Failed to enter DEBUG_TRAINING" }
+        return engine
     }
 
     private fun enterTrainingEngineWithSamples(samples: DoubleArray): GameEngine {
@@ -52,21 +40,11 @@ class OpeningSequenceStabilityTest {
             v
         }
         val engine = GameEngine(
-            initialSave = CampaignSave(currentZoneId = ZoneId.TOWN_HAVEN.name, aetherShards = 55),
             initialDebugTrainingRoomEnabled = true,
             neutralDamageRandomSource = rng
         )
-        engine.setMoveInput(Vec2(0f, -1f))
-        var guard = 0
-        while (guard < 120) {
-            guard++
-            engine.tick(0.04f)
-            if (engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) {
-                engine.setMoveInput(Vec2.Zero)
-                return engine
-            }
-        }
-        error("Failed to enter DEBUG_TRAINING")
+        check(engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) { "Failed to enter DEBUG_TRAINING" }
+        return engine
     }
 
     private fun assertFiniteFrame(frame: GameWorldFrame) {
@@ -279,18 +257,14 @@ class OpeningSequenceStabilityTest {
             assertFiniteFrame(engine.snapshot())
         }
 
-        // Leave during active projectile flight.
+        // Leave standalone training room during active projectile flight.
         assertTrue(engine.selectTrainingEncounter(TrainingEncounter.OPENING_SEQUENCE))
         engine.castNeutralAbility(NeutralAbility.SLINGSHOT)
-        engine.setMoveInput(Vec2(0f, 1f))
-        var guard = 0
-        while (guard < 200) {
-            guard++
-            engine.tick(0.04f)
-            if (engine.snapshot().zone.id == ZoneId.TOWN_HAVEN.name) break
-        }
-        engine.setMoveInput(Vec2.Zero)
-        assertEquals(ZoneId.TOWN_HAVEN.name, engine.snapshot().zone.id)
+        engine.enterAdventureRoom(
+            permanentState = com.example.data.AdventurePermanentState.fresh("Wanderer"),
+            resumeState = com.example.game.OpeningAdventureRoom.defaultStartingResume()
+        )
+        assertEquals(com.example.game.OpeningAdventureRoom.ROOM_ID, engine.snapshot().zone.id)
         assertNull(engine.snapshot().trainingProgression)
         assertTrue(engine.snapshot().projectiles.isEmpty())
     }

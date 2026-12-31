@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -43,10 +44,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import android.content.Context
 import androidx.room.Room
 import androidx.room.withTransaction
-import com.example.BuildConfig
 import com.example.data.AdventureDao
 import com.example.data.AdventureEntity
 import com.example.data.AdventureResumeState
@@ -54,12 +53,12 @@ import com.example.data.AdventureTransactionRunner
 import com.example.data.RoomAdventureRepository
 import com.example.data.SavedCharmRecord
 import com.example.data.VeiledCompassDatabase
-import com.example.game.EnemyArchetype
 import com.example.game.EnemyEntity
 import com.example.game.Vec2
 import com.example.game.adventure.AdventureOverwriteSummary
 import com.example.game.adventure.AdventureSafetyContext
 import com.example.game.adventure.AdventureSessionController
+import com.example.game.adventure.OverwriteConfirmationStep
 import com.example.game.adventure.SaveIndicatorState
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.EarthGreen
@@ -76,11 +75,9 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * TEMPORARY Gate A5.2/A5.3 debug-only file-backed persistence proof.
- * Retire once production rooms replace legacy `CampaignSave`.
- *
- * Wraps the production [AdventureDao] strictly for fault-injection testing without
- * touching `veiled_compass.db` or legacy campaigns.
+ * Debug-only fault-injecting persistence proof isolated in `src/debug`.
+ * Uses a dedicated database (`veiled_compass_debug_proof.db`) through [RoomAdventureRepository]
+ * so write-failure injection, retry, and locked-encounter recovery can be tested safely.
  */
 internal class FaultInjectingAdventureDao(
     private val delegate: AdventureDao,
@@ -93,9 +90,7 @@ internal class FaultInjectingAdventureDao(
         delegate.getAdventure(adventureId)
 
     override suspend fun insertAdventure(entity: AdventureEntity): Long {
-        if (failNextWrite.get()) {
-            throw IllegalStateException("Injected debug save failure.")
-        }
+        if (failNextWrite.get()) throw IllegalStateException("Injected debug save failure.")
         return delegate.insertAdventure(entity)
     }
 
@@ -108,9 +103,7 @@ internal class FaultInjectingAdventureDao(
         resumeStateJson: String,
         updatedAtMs: Long
     ): Int {
-        if (failNextWrite.get()) {
-            throw IllegalStateException("Injected debug save failure.")
-        }
+        if (failNextWrite.get()) throw IllegalStateException("Injected debug save failure.")
         return delegate.compareAndSwapAdventure(
             adventureId = adventureId,
             expectedRevision = expectedRevision,
@@ -123,10 +116,6 @@ internal class FaultInjectingAdventureDao(
     }
 }
 
-/**
- * Dedicated file-backed Room proof holder using a separate database name
- * (`veiled_compass_debug_proof.db`) through the production [RoomAdventureRepository].
- */
 internal class DebugAdventureProofHolder private constructor(
     private val database: VeiledCompassDatabase,
     private val ownsDatabase: Boolean,
@@ -154,6 +143,7 @@ internal class DebugAdventureProofHolder private constructor(
 
     companion object {
         const val DEBUG_PROOF_DATABASE_NAME: String = "veiled_compass_debug_proof.db"
+        private const val DEBUG_PROOF_HOSTILE_ID: String = "PROOF_HOSTILE_STUB"
 
         @Volatile
         private var sharedProofDb: VeiledCompassDatabase? = null
@@ -168,7 +158,10 @@ internal class DebugAdventureProofHolder private constructor(
                     VeiledCompassDatabase::class.java,
                     DEBUG_PROOF_DATABASE_NAME
                 )
-                    .addMigrations(VeiledCompassDatabase.MIGRATION_1_2)
+                    .addMigrations(
+                        VeiledCompassDatabase.MIGRATION_1_2,
+                        VeiledCompassDatabase.MIGRATION_2_3
+                    )
                     .build()
                     .also { sharedProofDb = it }
             }
@@ -186,13 +179,16 @@ internal class DebugAdventureProofHolder private constructor(
             failWritesFlag: AtomicBoolean = AtomicBoolean(false)
         ): DebugAdventureProofHolder {
             check(databasePathOrName != VeiledCompassDatabase.DATABASE_NAME) {
-                "Isolated proof DB must never use legacy/production database name."
+                "Isolated proof DB must never use production database name."
             }
             val builder = Room.databaseBuilder(
                 context.applicationContext,
                 VeiledCompassDatabase::class.java,
                 databasePathOrName
-            ).addMigrations(VeiledCompassDatabase.MIGRATION_1_2)
+            ).addMigrations(
+                VeiledCompassDatabase.MIGRATION_1_2,
+                VeiledCompassDatabase.MIGRATION_2_3
+            )
             if (allowMainThreadQueries) builder.allowMainThreadQueries()
             return DebugAdventureProofHolder(
                 database = builder.build(),
@@ -205,53 +201,6 @@ internal class DebugAdventureProofHolder private constructor(
 }
 
 @Composable
-internal fun DebugAdventureProofCard(
-    textScaleFactor: Float,
-    onOpenProof: () -> Unit
-) {
-    if (!BuildConfig.DEBUG) return
-
-    Surface(
-        shape = CutCornerShape(8.dp),
-        color = ObsidianVoid,
-        border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.65f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("debug_adventure_proof_card")
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = "DEV: Adventure Save Proof (A5.3)",
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = (15.5f * textScaleFactor).sp),
-                color = BurnishedGold
-            )
-            Text(
-                text = "File-backed Room DB (${DebugAdventureProofHolder.DEBUG_PROOF_DATABASE_NAME}) using production repository. Legacy campaigns untouched.",
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = (12f * textScaleFactor).sp),
-                color = MutedSteel
-            )
-            Button(
-                onClick = onOpenProof,
-                shape = CutCornerShape(6.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = BurnishedGold,
-                    contentColor = ObsidianVoid
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("open_debug_adventure_proof_button")
-            ) {
-                Text("Open Isolated Save Proof")
-            }
-        }
-    }
-}
-
-@Composable
 internal fun DebugAdventureProofOverlay(
     controller: AdventureSessionController,
     failWritesFlag: AtomicBoolean,
@@ -259,22 +208,17 @@ internal fun DebugAdventureProofOverlay(
     textScaleFactor: Float,
     onClose: () -> Unit
 ) {
-    if (!BuildConfig.DEBUG) return
-
     val uiState by controller.uiState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var hostileActive by remember { mutableStateOf(false) }
     var failWritesEnabled by remember { mutableStateOf(failWritesFlag.get()) }
 
     BackHandler(
-        enabled = uiState.overwriteStep == com.example.game.adventure.OverwriteConfirmationStep.NONE &&
+        enabled = uiState.overwriteStep == OverwriteConfirmationStep.NONE &&
             !uiState.showUnsavedQuitWarning &&
             !uiState.isExplicitResumeRequired
-    ) {
-        onClose()
-    }
+    ) { onClose() }
 
-    // Playtime ticker respects gameplay/menu/dialogue inclusions and pause/bg/title exclusions.
     LaunchedEffect(controller, uiState.isInAdventure) {
         while (uiState.isInAdventure) {
             delay(250L)
@@ -311,7 +255,7 @@ internal fun DebugAdventureProofOverlay(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "DEV: Adventure Session Proof",
+                            text = "DEV: Adventure Save Diagnostics",
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontSize = (17f * textScaleFactor).sp,
                                 fontWeight = FontWeight.Bold
@@ -319,7 +263,7 @@ internal fun DebugAdventureProofOverlay(
                             color = BurnishedGold
                         )
                         Text(
-                            text = "File-backed Room DB · Legacy campaign untouched",
+                            text = "Isolated Room v3 DB · Fault-injection test harness",
                             style = MaterialTheme.typography.labelSmall,
                             color = MutedSteel
                         )
@@ -332,9 +276,10 @@ internal fun DebugAdventureProofOverlay(
                     }
                 }
 
-                if (uiState.saveIndicatorState == SaveIndicatorState.FAILED && uiState.lastSaveFailureMessage != null) {
+                val failMsg = uiState.lastSaveFailureMessage
+                if (uiState.saveIndicatorState == SaveIndicatorState.FAILED && failMsg != null) {
                     SaveFailureRecoveryBanner(
-                        message = uiState.lastSaveFailureMessage!!,
+                        message = failMsg,
                         onRetry = {
                             scope.launch {
                                 failWritesFlag.set(false)
@@ -347,11 +292,6 @@ internal fun DebugAdventureProofOverlay(
                 }
 
                 if (!uiState.isInAdventure) {
-                    Text(
-                        text = "Title View (no detailed stats shown on ordinary title screen)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MutedSteel
-                    )
                     AdventureTitleActions(
                         hasExistingAdventure = uiState.hasExistingAdventure,
                         onContinue = { scope.launch { controller.continueAdventure() } },
@@ -370,6 +310,9 @@ internal fun DebugAdventureProofOverlay(
                     val hp = uiState.workingPermanentState?.actualHp ?: 0L
                     val rev = uiState.currentRecord?.saveRevision ?: 0L
                     val crystals = uiState.workingPermanentState?.collectedCharms?.size ?: 0
+                    val carriedAes = uiState.workingPermanentState?.carriedAes ?: 0L
+                    val nani = uiState.workingPermanentState?.naniDefeatSupplyEligible == true
+
                     Surface(
                         shape = CutCornerShape(8.dp),
                         color = ObsidianElevated,
@@ -380,8 +323,6 @@ internal fun DebugAdventureProofOverlay(
                             modifier = Modifier.padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            val carriedAes = uiState.workingPermanentState?.carriedAes ?: 0L
-                            val nani = uiState.workingPermanentState?.naniDefeatSupplyEligible == true
                             Text("Room: $roomName (Rev $rev)", color = BurnishedGold, style = MaterialTheme.typography.labelLarge)
                             Text("HP: $hp · Crystals: $crystals · Aes: $carriedAes · Nani: ${if (nani) "Ready" else "No"}", color = ParchmentInk, style = MaterialTheme.typography.bodySmall)
                             Text("Playtime: ${AdventureOverwriteSummary.formatPlaytime(uiState.activePlaytimeMs)}", color = ParchmentInk, style = MaterialTheme.typography.bodySmall)
@@ -407,7 +348,7 @@ internal fun DebugAdventureProofOverlay(
                                     listOf(
                                         EnemyEntity(
                                             id = 1,
-                                            enemyId = EnemyArchetype.DUNE_STALKER.name,
+                                            enemyId = "PROOF_HOSTILE_STUB",
                                             position = Vec2.Zero,
                                             homePosition = Vec2.Zero,
                                             hp = 10,
@@ -458,9 +399,7 @@ internal fun DebugAdventureProofOverlay(
                                 }
                             },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                        ) {
-                            Text("Enter Room", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                        ) { Text("Enter Room", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         OutlinedButton(
                             onClick = {
                                 scope.launch {
@@ -474,9 +413,7 @@ internal fun DebugAdventureProofOverlay(
                                 }
                             },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                        ) {
-                            Text("Grant Charm", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                        ) { Text("Grant Charm", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
 
                     Row(
@@ -485,20 +422,13 @@ internal fun DebugAdventureProofOverlay(
                     ) {
                         Button(
                             onClick = { scope.launch { controller.saveManually() } },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = BurnishedGold,
-                                contentColor = ObsidianVoid
-                            ),
+                            colors = ButtonDefaults.buttonColors(containerColor = BurnishedGold, contentColor = ObsidianVoid),
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("proof_manual_save_button")
-                        ) {
-                            Text("Save")
-                        }
+                        ) { Text("Save") }
                         OutlinedButton(
                             onClick = { controller.onAppSuspended(); controller.onAppForegrounded() },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                        ) {
-                            Text("Test Suspend")
-                        }
+                        ) { Text("Test Suspend") }
                     }
 
                     Row(
@@ -520,21 +450,15 @@ internal fun DebugAdventureProofOverlay(
                                 }
                             },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                        ) {
-                            Text("Locked Entry", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                        ) { Text("Locked Entry", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         OutlinedButton(
                             onClick = {
                                 scope.launch {
-                                    controller.resolveDefeat(
-                                        eventKey = "DEFEAT_PROOF_${System.currentTimeMillis()}"
-                                    )
+                                    controller.resolveDefeat(eventKey = "DEFEAT_PROOF_${System.currentTimeMillis()}")
                                 }
                             },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                        ) {
-                            Text("Test Defeat", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                        ) { Text("Test Defeat", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
 
                     HorizontalDivider(color = SlateBorder)
@@ -545,39 +469,27 @@ internal fun DebugAdventureProofOverlay(
                         OutlinedButton(
                             onClick = { controller.setDedicatedPause(!uiState.isDedicatedPauseActive) },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                        ) {
-                            Text(if (uiState.isDedicatedPauseActive) "Unpause" else "Pause")
-                        }
+                        ) { Text(if (uiState.isDedicatedPauseActive) "Unpause" else "Pause") }
                         OutlinedButton(
                             onClick = { controller.requestQuitToTitle() },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("proof_quit_button")
-                        ) {
-                            Text("Quit to Title")
-                        }
+                        ) { Text("Quit to Title") }
                     }
                 }
 
                 uiState.lastNotice?.let { notice ->
-                    Text(
-                        text = notice,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = BurnishedGold
-                    )
+                    Text(text = notice, style = MaterialTheme.typography.bodySmall, color = BurnishedGold)
                 }
             }
         }
 
-        // Upper-right animated gold diamond save indicator
         SaveIndicatorBadge(
             state = uiState.saveIndicatorState,
             modifier = Modifier.align(Alignment.TopEnd)
         )
 
         if (uiState.isExplicitResumeRequired) {
-            ExplicitResumeOverlay(
-                onResume = controller::confirmExplicitResume,
-                textScaleFactor = textScaleFactor
-            )
+            ExplicitResumeOverlay(onResume = controller::confirmExplicitResume, textScaleFactor = textScaleFactor)
         }
 
         if (uiState.showUnsavedQuitWarning) {

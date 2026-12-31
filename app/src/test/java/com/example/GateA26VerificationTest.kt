@@ -1,6 +1,5 @@
 package com.example
 
-import com.example.data.CampaignSave
 import com.example.game.DebugTrainingRoom
 import com.example.game.EarthProgressionSession
 import com.example.game.EarthProgressionStage
@@ -13,7 +12,6 @@ import com.example.game.GroundEffectKind
 import com.example.game.TrainingCombat
 import com.example.game.TrainingEncounter
 import com.example.game.Vec2
-import com.example.game.ZoneId
 import com.example.game.combat.CombatKeyGesture
 import com.example.game.combat.DamageRandomSource
 import com.example.game.combat.EarthAbilitySpecs
@@ -31,23 +29,14 @@ import java.util.Locale
 class GateA26VerificationTest {
 
     private fun enterTrainingEngine(
-        roll: Double = 0.5,
-        save: CampaignSave = CampaignSave(currentZoneId = ZoneId.TOWN_HAVEN.name)
+        roll: Double = 0.5
     ): GameEngine {
         val engine = GameEngine(
-            initialSave = save,
             initialDebugTrainingRoomEnabled = true,
             neutralDamageRandomSource = DamageRandomSource { roll }
         )
-        engine.setMoveInput(Vec2(0f, -1f))
-        repeat(120) {
-            engine.tick(0.04f)
-            if (engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) {
-                engine.setMoveInput(Vec2.Zero)
-                return engine
-            }
-        }
-        error("Failed to enter DEBUG_TRAINING")
+        check(engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) { "Failed to enter DEBUG_TRAINING" }
+        return engine
     }
 
     private fun stepSeconds(engine: GameEngine, seconds: Float, dt: Float = 0.04f): List<EngineEvent> {
@@ -98,7 +87,7 @@ class GateA26VerificationTest {
             val toEnemy = enemy.position - snap.playerPos
             val dist = toEnemy.length()
             val enemyTelegraphActive = snap.groundEffects.any {
-                !it.fromPlayer && (it.kind == GroundEffectKind.RECT_PREP || it.kind == GroundEffectKind.SPELL_TELEGRAPH)
+                !it.fromPlayer && (it.kind == GroundEffectKind.RECT_PREP || it.kind == GroundEffectKind.TELEGRAPH)
             }
             if (enemyTelegraphActive) {
                 engine.setMoveInput(Vec2(-toEnemy.y, toEnemy.x).normalized())
@@ -200,7 +189,7 @@ class GateA26VerificationTest {
             val toEnemy = enemy.position - snap.playerPos
             val dist = toEnemy.length()
             val danger = snap.groundEffects.any {
-                !it.fromPlayer && (it.kind == GroundEffectKind.RECT_PREP || it.kind == GroundEffectKind.SPELL_TELEGRAPH)
+                !it.fromPlayer && (it.kind == GroundEffectKind.RECT_PREP || it.kind == GroundEffectKind.TELEGRAPH)
             } || snap.projectiles.any { it.isEnemyTrainingProjectile }
             if (danger) {
                 engine.setMoveInput(Vec2(-toEnemy.y, toEnemy.x).normalized())

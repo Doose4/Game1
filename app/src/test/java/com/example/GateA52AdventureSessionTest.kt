@@ -21,7 +21,6 @@ import com.example.data.AdventureWriteResult
 import com.example.data.RoomAdventureRepository
 import com.example.data.SavedCharmRecord
 import com.example.data.VeiledCompassDatabase
-import com.example.game.EnemyArchetype
 import com.example.game.EnemyEntity
 import com.example.game.Vec2
 import com.example.game.adventure.AdventureOverwriteSummary
@@ -100,7 +99,7 @@ class GateA52AdventureSessionTest {
         val file = File(appContext.cacheDir, "vc_a52_${UUID.randomUUID()}.db")
         tempDbFiles += file
         val db = Room.databaseBuilder(appContext, VeiledCompassDatabase::class.java, file.absolutePath)
-            .addMigrations(VeiledCompassDatabase.MIGRATION_1_2)
+            .addMigrations(VeiledCompassDatabase.MIGRATION_1_2, VeiledCompassDatabase.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
         return file to db
@@ -108,13 +107,13 @@ class GateA52AdventureSessionTest {
 
     private fun reopenDiskDb(file: File): VeiledCompassDatabase =
         Room.databaseBuilder(appContext, VeiledCompassDatabase::class.java, file.absolutePath)
-            .addMigrations(VeiledCompassDatabase.MIGRATION_1_2)
+            .addMigrations(VeiledCompassDatabase.MIGRATION_1_2, VeiledCompassDatabase.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
 
     private fun hostileEnemy(hp: Int = 10): EnemyEntity = EnemyEntity(
         id = 1,
-        enemyId = EnemyArchetype.DUNE_STALKER.name,
+        enemyId = "test_hostile",
         position = Vec2.Zero,
         homePosition = Vec2.Zero,
         hp = hp,

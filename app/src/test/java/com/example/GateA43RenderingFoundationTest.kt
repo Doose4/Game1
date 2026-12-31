@@ -7,7 +7,6 @@ import android.graphics.Bitmap
 import androidx.compose.ui.graphics.FilterQuality
 import com.example.game.AmbientParticle
 import com.example.game.CardinalDirection
-import com.example.game.EnemyArchetype
 import com.example.game.EnemyEntity
 import com.example.game.GroundEffectEntity
 import com.example.game.GroundEffectKind
@@ -20,7 +19,6 @@ import com.example.game.ProjectileVisual
 import com.example.game.RoomRect
 import com.example.game.Vec2
 import com.example.game.ZoneExit
-import com.example.game.ZoneId
 import com.example.game.content.ZoneContentLoader
 import com.example.ui.rendering.CachedVisualAsset
 import com.example.ui.rendering.DEFAULT_OBLIQUE_Y_SCALE
@@ -140,7 +138,7 @@ class GateA43RenderingFoundationTest {
         )
         // Explicit visualKey resolves in ANY zone at ANY coordinate and kind during debug builds.
         val resolved = VisualAssetRegistry.resolveObstacleSpec(
-            zoneId = ZoneId.TOWN_HAVEN.name,
+            zoneId = "TOWN_HAVEN",
             obs = arbitraryObs,
             isDebugBuild = true,
             experimentsEnabled = true
@@ -148,15 +146,15 @@ class GateA43RenderingFoundationTest {
         assertEquals(VisualAssetRegistry.TEMP_EARTH_BOULDER_SPEC, resolved)
 
         // Release builds and disabled experiments block debugOnly assets even with explicit keys.
-        assertNull(VisualAssetRegistry.resolveObstacleSpec(ZoneId.TOWN_HAVEN.name, arbitraryObs, isDebugBuild = false))
-        assertNull(VisualAssetRegistry.resolveObstacleSpec(ZoneId.TOWN_HAVEN.name, arbitraryObs, isDebugBuild = true, experimentsEnabled = false))
-        assertNull(VisualAssetRegistry.resolveZoneFloorSpec(ZoneId.SOUTH_2.name, null, isDebugBuild = false))
-        assertNull(VisualAssetRegistry.resolveZoneFloorSpec(ZoneId.SOUTH_2.name, null, isDebugBuild = true, experimentsEnabled = false))
+        assertNull(VisualAssetRegistry.resolveObstacleSpec("TOWN_HAVEN", arbitraryObs, isDebugBuild = false))
+        assertNull(VisualAssetRegistry.resolveObstacleSpec("TOWN_HAVEN", arbitraryObs, isDebugBuild = true, experimentsEnabled = false))
+        assertNull(VisualAssetRegistry.resolveZoneFloorSpec("SOUTH_2", null, isDebugBuild = false))
+        assertNull(VisualAssetRegistry.resolveZoneFloorSpec("SOUTH_2", null, isDebugBuild = true, experimentsEnabled = false))
 
         // Unknown/missing explicit key falls back to null (geometric) instead of hijacking legacy SOUTH_2 overrides.
         val missingObs = ObstacleRect(250f, 630f, 64f, 64f, ObstacleKind.STONE_PILLAR, visualKey = "missing_asset_key")
-        assertNull(VisualAssetRegistry.resolveObstacleSpec(ZoneId.SOUTH_2.name, missingObs, isDebugBuild = true))
-        assertNull(VisualAssetRegistry.resolveZoneFloorSpec(ZoneId.SOUTH_2.name, "missing_floor_key", isDebugBuild = true))
+        assertNull(VisualAssetRegistry.resolveObstacleSpec("SOUTH_2", missingObs, isDebugBuild = true))
+        assertNull(VisualAssetRegistry.resolveZoneFloorSpec("SOUTH_2", "missing_floor_key", isDebugBuild = true))
         assertNull(VisualAssetRegistry.resolve("   ", isDebugBuild = true))
         assertNull(VisualAssetRegistry.resolve(null, isDebugBuild = true))
 
@@ -354,8 +352,8 @@ class GateA43RenderingFoundationTest {
         assertEquals(-140f to 140f, negRange)
 
         // Visible vs far-offscreen entities on synthetic 2580x2580 grid.
-        val nearEnemy = EnemyEntity(1, EnemyArchetype.DUNE_STALKER.name, center + Vec2(40f, 20f), center, 50, 50)
-        val farEnemy = EnemyEntity(2, EnemyArchetype.DUNE_STALKER.name, Vec2(2500f, 2500f), Vec2(2500f, 2500f), 50, 50)
+        val nearEnemy = EnemyEntity(1, "DUNE_STALKER", center + Vec2(40f, 20f), center, 50, 50)
+        val farEnemy = EnemyEntity(2, "DUNE_STALKER", Vec2(2500f, 2500f), Vec2(2500f, 2500f), 50, 50)
         assertTrue(isEnemyVisible(nearEnemy, viewport))
         assertFalse(isEnemyVisible(farEnemy, viewport))
 
@@ -365,12 +363,12 @@ class GateA43RenderingFoundationTest {
         assertFalse(isProjectileVisible(farProj, viewport))
 
         val nearEffect = GroundEffectEntity(1, GroundEffectKind.RECT_PREP, com.example.game.ElementType.EARTH, center, Vec2(1f, 0f), 0f, 0.5f, 1f, length = 120f, width = 40f)
-        val farEffect = GroundEffectEntity(2, GroundEffectKind.SPELL_TELEGRAPH, com.example.game.ElementType.FIRE, Vec2(2520f, 20f), radius = 60f, remainingSec = 0.5f, totalSec = 1f)
+        val farEffect = GroundEffectEntity(2, GroundEffectKind.TELEGRAPH, com.example.game.ElementType.FIRE, Vec2(2520f, 20f), radius = 60f, remainingSec = 0.5f, totalSec = 1f)
         assertTrue(isGroundEffectVisible(nearEffect, viewport))
         assertFalse(isGroundEffectVisible(farEffect, viewport))
 
-        val nearExit = ZoneExit("N", CardinalDirection.NORTH, center + Vec2(0f, -80f), targetZone = ZoneId.TOWN_HAVEN.name, spawnPos = Vec2(0f, 0f), accentColorArgb = 0xFFE5B85BL)
-        val farExit = ZoneExit("Far", CardinalDirection.EAST, Vec2(2540f, 1290f), targetZone = ZoneId.TOWN_HAVEN.name, spawnPos = Vec2(0f, 0f), accentColorArgb = 0xFFE5B85BL)
+        val nearExit = ZoneExit("N", CardinalDirection.NORTH, center + Vec2(0f, -80f), targetZone = "TOWN_HAVEN", spawnPos = Vec2(0f, 0f), accentColorArgb = 0xFFE5B85BL)
+        val farExit = ZoneExit("Far", CardinalDirection.EAST, Vec2(2540f, 1290f), targetZone = "TOWN_HAVEN", spawnPos = Vec2(0f, 0f), accentColorArgb = 0xFFE5B85BL)
         assertTrue(isExitFloorVisible(nearExit, viewport))
         assertFalse(isExitFloorVisible(farExit, viewport))
 

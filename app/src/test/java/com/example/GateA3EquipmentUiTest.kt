@@ -11,15 +11,19 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import com.example.data.CampaignSave
 import com.example.data.HudTextScale
 import com.example.data.UserSettings
+import com.example.game.FrameTimingSnapshot
+import com.example.game.TrainingEncounter
+import com.example.game.combat.TrainingAbilityPreset
 import com.example.game.equipment.DebugEquipmentCatalog
 import com.example.game.equipment.EquipmentChangePermission
 import com.example.game.equipment.EquipmentLoadout
 import com.example.game.equipment.EquipmentSlot
-import com.example.ui.GameModal
-import com.example.ui.GameModalOverlay
+import com.example.ui.TrainingGroundsMenuDialog
+import com.example.ui.rendering.CharacterPresentationMode
+import com.example.ui.rendering.HoodAppearance
+import com.example.ui.rendering.VisualCacheStats
 import com.example.ui.theme.VeiledCompassTheme
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -44,20 +48,25 @@ class GateA3EquipmentUiTest {
 
         composeRule.setContent {
             VeiledCompassTheme {
-                GameModalOverlay(
-                    modal = GameModal.TrainingEncounterSelector,
-                    save = CampaignSave(),
+                TrainingGroundsMenuDialog(
                     userSettings = UserSettings(textScale = textScale),
-                    upgradeCostFn = { 20 },
-                    onPurchaseUpgrade = {},
-                    onFastTravel = {},
-                    onUpdateSfxVolume = {},
-                    onUpdateTextScale = { textScale = it },
-                    onUpdateKitingAutoAim = {},
-                    onResetCampaign = {},
-                    onDismiss = {},
+                    activeTrainingEncounter = TrainingEncounter.TRAINING_TARGET,
+                    trainingProgression = null,
+                    selectedTrainingCharacterLevel = 1,
+                    selectedTrainingAbilityPreset = TrainingAbilityPreset.NEUTRAL_ONLY,
+                    earthProgression = null,
+                    debugProgressionSnapshot = null,
+                    frameTimingSnapshot = FrameTimingSnapshot(),
+                    visualCacheStats = VisualCacheStats(),
                     equipmentLoadout = loadout,
                     equipmentPermission = permission,
+                    debugCharacterPresentationMode = CharacterPresentationMode.GEOMETRIC,
+                    debugHoodAppearance = HoodAppearance.HOOD_DOWN,
+                    onSelectTrainingEncounter = {},
+                    onSelectTrainingCharacterLevel = {},
+                    onSelectTrainingAbilityPreset = {},
+                    onAdvanceEarthProgressionToPeon = {},
+                    onSpawnEarthProgressionPracticeTarget = {},
                     onSetEarthMaceOwned = { owned ->
                         loadout = loadout.withOwned(DebugEquipmentCatalog.EARTH_MACE_ID, owned)
                     },
@@ -70,7 +79,17 @@ class GateA3EquipmentUiTest {
                         if (permission.allowed) {
                             loadout = loadout.withoutSlot(EquipmentSlot.WEAPON)
                         }
-                    }
+                    },
+                    onSelectDebugCharacterPresentationMode = {},
+                    onSelectDebugHoodAppearance = {},
+                    onSetFrameTimingEnabled = {},
+                    onResetFrameTiming = {},
+                    onUpdateSfxVolume = {},
+                    onUpdateTextScale = { textScale = it },
+                    onUpdateKitingAutoAim = {},
+                    onUpdateVibrationEnabled = {},
+                    onReturnToTitle = {},
+                    onDismiss = {}
                 )
             }
         }

@@ -7,7 +7,6 @@ enum class EnemyCatalogSource {
 
 data class EnemySpec(
     val id: String,
-    val archetype: EnemyArchetype? = null,
     val displayName: String,
     val element: ElementType,
     val baseHp: Int,
@@ -29,25 +28,23 @@ interface EnemyRegistry {
     val allEnemies: List<EnemySpec>
     fun findById(id: String): EnemySpec?
     fun get(id: String): EnemySpec
-    fun get(archetype: EnemyArchetype): EnemySpec = get(archetype.name)
     fun findByBossId(bossId: String): EnemySpec?
     fun requiredMiniBossId(element: ElementType): String?
 }
 
 class MapEnemyRegistry(
-    enemies: List<EnemySpec>
+    enemies: List<EnemySpec>,
+    allowEmpty: Boolean = false
 ) : EnemyRegistry {
     override val allEnemies: List<EnemySpec> = enemies.toList()
-    private val byArchetype: Map<EnemyArchetype, EnemySpec>
     private val byId: Map<String, EnemySpec>
     private val byBossId: Map<String, EnemySpec>
     private val miniBossIdByUnlockedElement: Map<ElementType, String>
 
     init {
-        require(allEnemies.isNotEmpty()) {
+        require(allowEmpty || allEnemies.isNotEmpty()) {
             "EnemyRegistry must not be empty."
         }
-        val archetypeMap = LinkedHashMap<EnemyArchetype, EnemySpec>()
         val idMap = LinkedHashMap<String, EnemySpec>(allEnemies.size)
         val bossMap = LinkedHashMap<String, EnemySpec>()
         val unlockMap = LinkedHashMap<ElementType, String>()
@@ -89,11 +86,6 @@ class MapEnemyRegistry(
             require(idMap.put(spec.id, spec) == null) {
                 "Duplicate enemy id '${spec.id}'."
             }
-            spec.archetype?.let { arch ->
-                require(archetypeMap.put(arch, spec) == null) {
-                    "Duplicate enemy archetype '${arch.name}'."
-                }
-            }
 
             val bossId = spec.bossId
             if (spec.isMiniBoss || spec.isBoss) {
@@ -128,7 +120,6 @@ class MapEnemyRegistry(
             }
         }
 
-        byArchetype = archetypeMap
         byId = idMap
         byBossId = bossMap
         miniBossIdByUnlockedElement = unlockMap
@@ -138,9 +129,6 @@ class MapEnemyRegistry(
 
     override fun get(id: String): EnemySpec =
         byId[id] ?: throw NoSuchElementException("Unknown enemy id '$id'.")
-
-    override fun get(archetype: EnemyArchetype): EnemySpec =
-        byArchetype[archetype] ?: get(archetype.name)
 
     override fun findByBossId(bossId: String): EnemySpec? = byBossId[bossId]
 
@@ -153,29 +141,10 @@ object EnemyCatalog : EnemyRegistry {
 
     fun isValidEnemyIdFormat(id: String): Boolean = ENEMY_ID_PATTERN.matches(id)
 
-    val builtinEnemies: List<EnemySpec> = EnemyArchetype.entries.map { archetype ->
-        EnemySpec(
-            id = archetype.name,
-            archetype = archetype,
-            displayName = archetype.displayName,
-            element = archetype.element,
-            baseHp = archetype.baseHp,
-            moveSpeed = archetype.moveSpeed,
-            radius = archetype.radius,
-            attackDamage = archetype.attackDamage,
-            attackRange = archetype.attackRange,
-            windUpSec = archetype.windUpSec,
-            cooldownSec = archetype.cooldownSec,
-            shardReward = archetype.shardReward,
-            isMiniBoss = archetype.isMiniBoss,
-            isBoss = archetype.isBoss,
-            bossId = archetype.bossId,
-            rewardSigil = archetype.rewardSigil,
-            unlocksStrongElement = archetype.unlocksStrongElement
-        )
-    }
+    /** Legacy campaign enemies have been retired; future rooms install enemies from JSON content. */
+    val builtinEnemies: List<EnemySpec> = emptyList()
 
-    private val builtinRegistry: MapEnemyRegistry = MapEnemyRegistry(builtinEnemies)
+    private val builtinRegistry: MapEnemyRegistry = MapEnemyRegistry(builtinEnemies, allowEmpty = true)
 
     @Volatile
     private var activeRegistry: MapEnemyRegistry = builtinRegistry
@@ -192,9 +161,6 @@ object EnemyCatalog : EnemyRegistry {
 
     override fun get(id: String): EnemySpec =
         activeRegistry.get(id)
-
-    override fun get(archetype: EnemyArchetype): EnemySpec =
-        activeRegistry.get(archetype)
 
     override fun findByBossId(bossId: String): EnemySpec? =
         activeRegistry.findByBossId(bossId)

@@ -1,6 +1,5 @@
 package com.example
 
-import com.example.data.CampaignSave
 import com.example.game.DebugTrainingRoom
 import com.example.game.ElementType
 import com.example.game.EnemyAiPhase
@@ -11,7 +10,6 @@ import com.example.game.InteractableType
 import com.example.game.TrainingCombat
 import com.example.game.TrainingEncounter
 import com.example.game.Vec2
-import com.example.game.ZoneId
 import com.example.game.combat.CombatDamageCalculator
 import com.example.game.combat.CombatDamageDirection
 import com.example.game.combat.DamageRandomSource
@@ -27,8 +25,7 @@ import kotlin.math.abs
 class TrainingEnemyCombatTest {
 
     private fun enterTrainingEngine(
-        samples: DoubleArray = DoubleArray(64) { 0.5 },
-        initialCampaignZone: ZoneId = ZoneId.TOWN_HAVEN
+        samples: DoubleArray = DoubleArray(64) { 0.5 }
     ): GameEngine {
         var idx = 0
         val rng = DamageRandomSource {
@@ -37,19 +34,11 @@ class TrainingEnemyCombatTest {
             v
         }
         val engine = GameEngine(
-            initialSave = CampaignSave(currentZoneId = initialCampaignZone.name, aetherShards = 77),
             initialDebugTrainingRoomEnabled = true,
             neutralDamageRandomSource = rng
         )
-        engine.setMoveInput(Vec2(0f, -1f))
-        repeat(100) {
-            engine.tick(0.04f)
-            if (engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) {
-                engine.setMoveInput(Vec2.Zero)
-                return engine
-            }
-        }
-        error("Failed to enter DEBUG_TRAINING")
+        check(engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) { "Failed to enter DEBUG_TRAINING" }
+        return engine
     }
 
     @Test
@@ -141,11 +130,8 @@ class TrainingEnemyCombatTest {
 
     @Test
     fun selectTrainingEncounter_resetsStateAndRejectsCallsOutsideTrainingRoom() {
-        val townEngine = GameEngine(
-            initialSave = CampaignSave(currentZoneId = ZoneId.TOWN_HAVEN.name),
-            initialDebugTrainingRoomEnabled = true
-        )
-        assertFalse(townEngine.selectTrainingEncounter(TrainingEncounter.ONE_RAT))
+        val outsideEngine = GameEngine(initialDebugTrainingRoomEnabled = false)
+        assertFalse(outsideEngine.selectTrainingEncounter(TrainingEncounter.ONE_RAT))
 
         val engine = enterTrainingEngine()
         assertTrue(engine.castNeutralAbility(NeutralAbility.COMPOSURE))
@@ -183,7 +169,7 @@ class TrainingEnemyCombatTest {
         repeat(20) { engine.tick(0.04f) } // 3.20s total
         val windUpFrame = engine.snapshot()
         assertEquals(EnemyAiPhase.WIND_UP, windUpFrame.enemies.first().phase)
-        assertTrue(windUpFrame.groundEffects.any { it.kind == GroundEffectKind.SPELL_TELEGRAPH })
+        assertTrue(windUpFrame.groundEffects.any { it.kind == GroundEffectKind.TELEGRAPH })
 
         // Stand still -> takes exactly 1 hit resolving to 1 damage (0.8229 -> min 1).
         repeat(20) { engine.tick(0.04f) } // 4.00s total
@@ -297,8 +283,6 @@ class TrainingEnemyCombatTest {
         assertTrue(cleared.isTrainingEncounterComplete)
         assertNotNull(cleared.activeBanner)
         assertTrue(cleared.activeBanner!!.contains("cleared", ignoreCase = true))
-        assertTrue(events.none { it is EngineEvent.ShardsEarned })
-        assertTrue(events.none { it is EngineEvent.BossDefeated })
     }
 
     @Test

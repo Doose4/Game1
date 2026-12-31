@@ -1,6 +1,5 @@
 package com.example
 
-import com.example.data.CampaignSave
 import com.example.game.DebugTrainingRoom
 import com.example.game.ElementType
 import com.example.game.EnemyAiPhase
@@ -11,7 +10,6 @@ import com.example.game.TrainingCombat
 import com.example.game.TrainingEncounter
 import com.example.game.TrainingProgressionSession
 import com.example.game.Vec2
-import com.example.game.ZoneId
 import com.example.game.combat.DamageRandomSource
 import com.example.game.combat.NeutralAbility
 import com.example.game.progression.TrainingStat
@@ -36,21 +34,11 @@ class OpeningSequenceProgressionTest {
             v
         }
         val engine = GameEngine(
-            initialSave = CampaignSave(currentZoneId = ZoneId.TOWN_HAVEN.name, aetherShards = 55),
             initialDebugTrainingRoomEnabled = true,
             neutralDamageRandomSource = rng
         )
-        engine.setMoveInput(Vec2(0f, -1f))
-        var guard = 0
-        while (guard < 120) {
-            guard++
-            engine.tick(0.04f)
-            if (engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) {
-                engine.setMoveInput(Vec2.Zero)
-                return engine
-            }
-        }
-        error("Failed to enter DEBUG_TRAINING")
+        check(engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) { "Failed to enter DEBUG_TRAINING" }
+        return engine
     }
 
     private fun walkCloseAndSlayAllEnemies(
@@ -189,7 +177,6 @@ class OpeningSequenceProgressionTest {
         assertTrue(charNotice.contains("Level 1!"))
         assertFalse(charNotice.contains("heal", ignoreCase = true))
         assertEquals("Neutral Lv 2", finalFrame.neutralLevelUpNoticeText)
-        assertTrue(events.none { it is EngineEvent.ShardsEarned })
 
         // Level-up notice expires cleanly after ~1.5s without interrupting play.
         repeat(45) { engine.tick(0.04f) }
@@ -286,17 +273,13 @@ class OpeningSequenceProgressionTest {
         assertEquals(0L, restarted.totalTrainingPoints)
         assertEquals(1, restarted.waveNumber)
 
-        // Leaving training room via southern exit discards all temporary progression.
-        assertTrue(engine.snapshot().zone.exits.isNotEmpty())
-        engine.setMoveInput(Vec2(0f, 1f))
-        var exitGuard = 0
-        while (exitGuard < 120) {
-            exitGuard++
-            engine.tick(0.04f)
-            if (engine.snapshot().zone.id == ZoneId.TOWN_HAVEN.name) break
-        }
-        engine.setMoveInput(Vec2.Zero)
-        assertEquals(ZoneId.TOWN_HAVEN.name, engine.snapshot().zone.id)
+        // Standalone training room has no campaign exit; switching to adventure room discards temporary progression.
+        assertTrue(engine.snapshot().zone.exits.isEmpty())
+        engine.enterAdventureRoom(
+            permanentState = com.example.data.AdventurePermanentState.fresh("Wanderer"),
+            resumeState = com.example.game.OpeningAdventureRoom.defaultStartingResume()
+        )
+        assertEquals(com.example.game.OpeningAdventureRoom.ROOM_ID, engine.snapshot().zone.id)
         assertNull(engine.snapshot().trainingProgression)
     }
 
@@ -403,17 +386,17 @@ class OpeningSequenceProgressionTest {
         assertTrue("Expected prep-start cooldown near 2.50s, got ${w0.attackCooldown}", w0.attackCooldown in 2.40f..2.50f)
 
         // Move right during the first 0.12s (inside 0.15s tracking window) -> telegraph follows player.
-        val initialTelegraph = windStart.groundEffects.first { it.kind == GroundEffectKind.SPELL_TELEGRAPH }.position
+        val initialTelegraph = windStart.groundEffects.first { it.kind == GroundEffectKind.TELEGRAPH }.position
         engine.setMoveInput(Vec2(1f, 0f))
         repeat(3) { engine.tick(0.04f) } // 0.12s
-        val trackedTelegraph = engine.snapshot().groundEffects.first { it.kind == GroundEffectKind.SPELL_TELEGRAPH }.position
+        val trackedTelegraph = engine.snapshot().groundEffects.first { it.kind == GroundEffectKind.TELEGRAPH }.position
         assertTrue("Expected telegraph to track player during first 0.15s", trackedTelegraph.x > initialTelegraph.x + 5f)
 
         // Cross past 0.15s -> telegraph MUST lock strictly while player continues dodging clear.
         repeat(2) { engine.tick(0.04f) } // 0.20s total windup
-        val lockedTelegraph = engine.snapshot().groundEffects.first { it.kind == GroundEffectKind.SPELL_TELEGRAPH }.position
+        val lockedTelegraph = engine.snapshot().groundEffects.first { it.kind == GroundEffectKind.TELEGRAPH }.position
         repeat(8) { engine.tick(0.04f) } // 0.52s total windup (still in windup, locked!)
-        val stillLockedTelegraph = engine.snapshot().groundEffects.first { it.kind == GroundEffectKind.SPELL_TELEGRAPH }.position
+        val stillLockedTelegraph = engine.snapshot().groundEffects.first { it.kind == GroundEffectKind.TELEGRAPH }.position
         assertTrue(abs(stillLockedTelegraph.x - lockedTelegraph.x) < 0.01f)
         assertTrue(abs(stillLockedTelegraph.y - lockedTelegraph.y) < 0.01f)
 

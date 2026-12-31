@@ -1,6 +1,5 @@
 package com.example
 
-import com.example.data.CampaignSave
 import com.example.game.CombatSlot
 import com.example.game.DebugTrainingRoom
 import com.example.game.ElementType
@@ -15,7 +14,6 @@ import com.example.game.ProjectileVisual
 import com.example.game.TrainingCombat
 import com.example.game.TrainingEncounter
 import com.example.game.Vec2
-import com.example.game.ZoneId
 import com.example.game.combat.CombatDamageCalculator
 import com.example.game.combat.CombatDamageDirection
 import com.example.game.combat.CombatDamageResolutionConfig
@@ -41,19 +39,11 @@ class EarthCombatTest {
     private fun enterTrainingEngine(fixedSample: Double = 0.5): GameEngine {
         val rng = DamageRandomSource { fixedSample }
         val engine = GameEngine(
-            initialSave = CampaignSave(currentZoneId = ZoneId.TOWN_HAVEN.name),
             initialDebugTrainingRoomEnabled = true,
             neutralDamageRandomSource = rng
         )
-        engine.setMoveInput(Vec2(0f, -1f))
-        repeat(120) {
-            engine.tick(0.04f)
-            if (engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) {
-                engine.setMoveInput(Vec2.Zero)
-                return engine
-            }
-        }
-        error("Failed to enter DEBUG_TRAINING")
+        check(engine.snapshot().zone.id == DebugTrainingRoom.ZONE_ID) { "Failed to enter DEBUG_TRAINING" }
+        return engine
     }
 
     private fun makeRat(id: Int, pos: Vec2, hp: Int = 50): EnemyEntity = EnemyEntity(
@@ -64,7 +54,6 @@ class EarthCombatTest {
         hp = hp,
         maxHp = hp,
         facing = Vec2(0f, 1f),
-        archetype = null,
         element = ElementType.NEUTRAL,
         radius = TrainingCombat.COMMON_RAT_SPEC.radius,
         isMiniBoss = false,
@@ -309,7 +298,7 @@ class EarthCombatTest {
         val afterCancel = engine.snapshot()
         assertNull(afterCancel.pendingLiveCastElement)
         assertTrue(afterCancel.projectiles.isEmpty())
-        assertTrue(afterCancel.groundEffects.none { it.kind == GroundEffectKind.SPELL_TELEGRAPH && it.fromPlayer })
+        assertTrue(afterCancel.groundEffects.none { it.kind == GroundEffectKind.TELEGRAPH && it.fromPlayer })
         // Offensive Earth cooldown NOT applied; unrelated Neutral cooldown preserved!
         assertNull(afterCancel.elementCooldowns[ElementType.EARTH])
         assertEquals(neutralCdBefore - 0.20f, afterCancel.elementCooldowns[ElementType.NEUTRAL] ?: 0f, 0.08f)
@@ -425,7 +414,6 @@ class EarthCombatTest {
             hp = 40,
             maxHp = 40,
             facing = Vec2(0f, 1f),
-            archetype = null,
             element = ElementType.NEUTRAL,
             radius = TrainingCombat.NORMAL_WOLF_SPEC.radius,
             isMiniBoss = false,
@@ -450,22 +438,19 @@ class EarthCombatTest {
         assertEquals(0.98f, broken.single().preHitKnockbackMultiplier, 0.001f)
         assertEquals(0, engine.snapshot().stoneguardTempHp)
 
-        // Leaving room clears Stoneguard & presets completely (wait for break knockback to finish before recasting).
+        // Leaving room into production adventure room clears Stoneguard & presets completely.
         tickFor(engine, 0.25f, dt = 0.05f)
         engine.clearElementCooldownForTest(ElementType.EARTH)
         assertTrue(engine.castLiveAbility(ElementType.EARTH, CombatKeyGesture.FLICK_DOWN))
-        engine.setMoveInput(Vec2(0f, 1f))
-        var ticks = 0
-        while (ticks < 100 && engine.snapshot().zone.id != ZoneId.TOWN_HAVEN.name) {
-            ticks++
-            engine.tick(0.04f)
-        }
-        engine.setMoveInput(Vec2.Zero)
-        val townSnap = engine.snapshot()
-        assertEquals(ZoneId.TOWN_HAVEN.name, townSnap.zone.id)
-        assertEquals(0, townSnap.stoneguardTempHp)
-        assertEquals(0f, townSnap.stoneguardRemainingSec, 0.001f)
-        assertEquals(0, townSnap.trainingCharacterLevelPreset)
-        assertEquals(TrainingAbilityPreset.NEUTRAL_ONLY, townSnap.trainingAbilityPreset)
+        engine.enterAdventureRoom(
+            permanentState = com.example.data.AdventurePermanentState.fresh("Wanderer"),
+            resumeState = com.example.game.OpeningAdventureRoom.defaultStartingResume()
+        )
+        val roomSnap = engine.snapshot()
+        assertEquals(com.example.game.OpeningAdventureRoom.ROOM_ID, roomSnap.zone.id)
+        assertEquals(0, roomSnap.stoneguardTempHp)
+        assertEquals(0f, roomSnap.stoneguardRemainingSec, 0.001f)
+        assertEquals(0, roomSnap.trainingCharacterLevelPreset)
+        assertEquals(TrainingAbilityPreset.NEUTRAL_ONLY, roomSnap.trainingAbilityPreset)
     }
 }

@@ -12,12 +12,10 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
-import com.example.data.CampaignSave
 import com.example.game.DebugTrainingRoom
 import com.example.game.GameEngine
 import com.example.game.TrainingEncounter
 import com.example.game.Vec2
-import com.example.game.ZoneId
 import com.example.game.combat.TrainingAbilityPreset
 import com.example.game.equipment.EquipmentChangePermission
 import com.example.game.equipment.EquipmentLoadout
@@ -279,7 +277,7 @@ class GateA44CharacterSpriteTest {
                 enabled = false
             )
         )
-        for (zoneId in listOf(ZoneId.TOWN_HAVEN.name, ZoneId.SOUTH_2.name, ZoneId.NORTH_1.name)) {
+        for (zoneId in listOf("TOWN_HAVEN", "SOUTH_2", "13.1.01")) {
             assertNull(
                 CharacterAssetRegistry.resolveDebugCharacterLayers(
                     zoneId = zoneId,
@@ -294,7 +292,6 @@ class GateA44CharacterSpriteTest {
     @Test
     fun simulationClock_advancesOnlyOnTickAndFreezesWhenPaused() {
         val engine = GameEngine(
-            initialSave = CampaignSave(currentZoneId = ZoneId.TOWN_HAVEN.name),
             initialDebugTrainingRoomEnabled = true
         )
         val initial = engine.snapshot()
