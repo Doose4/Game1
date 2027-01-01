@@ -121,7 +121,105 @@ object DebugTrainingRoom {
         )
     )
 
-    fun createDefinition(obstacles: List<ObstacleRect> = emptyList()): ZoneDefinition = ZoneDefinition(
+    // Environmental Practice arena fixtures (inside WALKABLE_RECT 80..780 x 80..680).
+    const val ENV_PRACTICE_BOULDER_ID: String = "DEBUG_ENV_BOULDER"
+    val ENV_PRACTICE_BOULDER_START: Vec2 = Vec2(430f, 400f)
+    const val ENV_PRACTICE_BOULDER_RADIUS: Float = 48f
+    val ENV_PRACTICE_WATER_LEFT: RoomRect = RoomRect(286f, 220f, 96f, 100f)
+    val ENV_PRACTICE_BRIDGE_RECT: RoomRect = RoomRect(382f, 220f, 96f, 100f)
+    val ENV_PRACTICE_WATER_RIGHT: RoomRect = RoomRect(478f, 220f, 96f, 100f)
+    const val ENV_PRACTICE_PLATE_WEST_ID: String = "DEBUG_ENV_PLATE_W"
+    val ENV_PRACTICE_PLATE_WEST_POS: Vec2 = Vec2(210f, 400f)
+    const val ENV_PRACTICE_PLATE_EAST_ID: String = "DEBUG_ENV_PLATE_E"
+    val ENV_PRACTICE_PLATE_EAST_POS: Vec2 = Vec2(650f, 400f)
+    const val ENV_PRACTICE_BRANCH_ID: String = "DEBUG_ENV_BRANCH"
+    val ENV_PRACTICE_BRANCH_POS: Vec2 = Vec2(430f, 155f)
+    const val ENV_PRACTICE_REWARD_ID: String = "DEBUG_ENV_REWARD"
+    val ENV_PRACTICE_REWARD_POS: Vec2 = Vec2(430f, 155f)
+    const val ENV_PRACTICE_REWARD_AES: Long = 2L
+    val ENV_PRACTICE_TARGET_POS: Vec2 = Vec2(650f, 200f)
+    val ENV_PRACTICE_HOSTILE_RAT_POS: Vec2 = Vec2(200f, 190f)
+
+    fun createEnvironmentalPracticeTarget(entityId: Int): EnemyEntity =
+        createTrainingTarget(entityId).copy(
+            position = ENV_PRACTICE_TARGET_POS,
+            homePosition = ENV_PRACTICE_TARGET_POS
+        )
+
+    fun createEnvironmentalPracticeEnvironment(): com.example.game.environment.RoomEnvironmentDef =
+        com.example.game.environment.RoomEnvironmentDef(
+            terrainRegions = listOf(
+                com.example.game.environment.TerrainRegion(
+                    id = "DEBUG_ENV_WATER_LEFT",
+                    rect = ENV_PRACTICE_WATER_LEFT,
+                    kind = com.example.game.environment.TerrainKind.WATER_HAZARD,
+                    permission = com.example.game.environment.TerrainPermission.IMPASSABLE
+                ),
+                com.example.game.environment.TerrainRegion.bridge(
+                    id = "DEBUG_ENV_BRIDGE",
+                    rect = ENV_PRACTICE_BRIDGE_RECT
+                ),
+                com.example.game.environment.TerrainRegion(
+                    id = "DEBUG_ENV_WATER_RIGHT",
+                    rect = ENV_PRACTICE_WATER_RIGHT,
+                    kind = com.example.game.environment.TerrainKind.WATER_HAZARD,
+                    permission = com.example.game.environment.TerrainPermission.IMPASSABLE
+                )
+            ),
+            boulders = listOf(
+                com.example.game.environment.MovableBoulderDef(
+                    id = ENV_PRACTICE_BOULDER_ID,
+                    initialPos = ENV_PRACTICE_BOULDER_START,
+                    collisionRadius = ENV_PRACTICE_BOULDER_RADIUS,
+                    sizeCategory = com.example.game.environment.SizeCategory.LARGE,
+                    visualBounds = com.example.game.environment.VisualBounds(width = 96f, height = 96f)
+                )
+            ),
+            breakables = listOf(
+                com.example.game.environment.BreakableObjectDef(
+                    id = ENV_PRACTICE_BRANCH_ID,
+                    kind = com.example.game.environment.EnvironmentalObjectKind.BREAKABLE_BRANCH,
+                    position = ENV_PRACTICE_BRANCH_POS,
+                    collisionRadius = 22f,
+                    sizeCategory = com.example.game.environment.SizeCategory.SMALL,
+                    visualBounds = com.example.game.environment.VisualBounds(width = 56f, height = 44f),
+                    revealedRewardId = ENV_PRACTICE_REWARD_ID
+                )
+            ),
+            plates = listOf(
+                com.example.game.environment.PressurePlateDef(
+                    id = ENV_PRACTICE_PLATE_WEST_ID,
+                    position = ENV_PRACTICE_PLATE_WEST_POS,
+                    radius = 28f,
+                    visualBounds = com.example.game.environment.VisualBounds(width = 62f, height = 62f)
+                ),
+                com.example.game.environment.PressurePlateDef(
+                    id = ENV_PRACTICE_PLATE_EAST_ID,
+                    position = ENV_PRACTICE_PLATE_EAST_POS,
+                    radius = 28f,
+                    visualBounds = com.example.game.environment.VisualBounds(width = 62f, height = 62f)
+                )
+            ),
+            rewards = listOf(
+                com.example.game.environment.RewardDef(
+                    id = ENV_PRACTICE_REWARD_ID,
+                    position = ENV_PRACTICE_REWARD_POS,
+                    radius = 20f,
+                    visualBounds = com.example.game.environment.VisualBounds(width = 32f, height = 32f),
+                    aesAmount = ENV_PRACTICE_REWARD_AES,
+                    startsHidden = true,
+                    revealedByBreakableId = ENV_PRACTICE_BRANCH_ID
+                )
+            )
+        )
+
+    fun createEnvironmentalPracticeDefinition(): ZoneDefinition =
+        createDefinition(environment = createEnvironmentalPracticeEnvironment())
+
+    fun createDefinition(
+        obstacles: List<ObstacleRect> = emptyList(),
+        environment: com.example.game.environment.RoomEnvironmentDef = com.example.game.environment.RoomEnvironmentDef.EMPTY
+    ): ZoneDefinition = ZoneDefinition(
         id = ZONE_ID,
         title = TITLE,
         subtitle = "Debug Sandbox",
@@ -142,6 +240,7 @@ object DebugTrainingRoom {
         enemySpawns = emptyList(),
         compassOrder = null,
         compassDescription = null,
-        compassRegion = null
+        compassRegion = null,
+        environment = environment
     )
 }

@@ -866,6 +866,110 @@ class AdventureSessionController(
     }
 
     /**
+     * Records an ordinary enemy defeat and its computed reward in working memory exactly once
+     * per [placementId] for the current visit, without forcing a per-kill disk write.
+     * Persisted atomically on the next room transition, manual save, or Save & Quit.
+     */
+    fun recordOrdinaryVisitDefeat(
+        placementId: String,
+        permanentTransform: (AdventurePermanentState) -> AdventurePermanentState
+    ): Boolean {
+        val state = _uiState.value
+        val currentResume = state.workingResumeState ?: state.currentRecord?.resumeState ?: return false
+        if (placementId in currentResume.defeatedEnemyPlacementIds) return false
+        val currentPerm = state.workingPermanentState ?: state.currentRecord?.permanentState ?: return false
+        val updatedPerm = permanentTransform(currentPerm)
+        val updatedResume = currentResume.copy(
+            defeatedEnemyPlacementIds = currentResume.defeatedEnemyPlacementIds + placementId
+        )
+        hasArrivedAtHometown = PROGRESSION_FLAG_HOMETOWN_ARRIVED in updatedPerm.progressionIds
+        saveGeneration++
+        val effective = effectiveSafetyContext()
+        _uiState.update {
+            it.copy(
+                workingPermanentState = updatedPerm,
+                workingResumeState = updatedResume,
+                hasUnsavedChanges = true,
+                canManualSave = AdventureSaveEligibility.evaluateManualSave(effective),
+                canReturnHome = ReturnHomeEligibility.evaluate(hasArrivedAtHometown, isInHometown, effective)
+            )
+        }
+        return true
+    }
+
+    /**
+     * Records permanent puzzle completion (and optional revealed reward ID) in working memory.
+     */
+    fun recordPuzzleCompleted(puzzleId: String, revealedRewardId: String? = null): Boolean {
+        val state = _uiState.value
+        val currentPerm = state.workingPermanentState ?: state.currentRecord?.permanentState ?: return false
+        val alreadyDone = puzzleId in currentPerm.completedPuzzleIds &&
+            (revealedRewardId == null || revealedRewardId in currentPerm.revealedRewardIds)
+        if (alreadyDone) return false
+        val nextRevealed = if (revealedRewardId != null && revealedRewardId !in currentPerm.collectedRewardIds) {
+            currentPerm.revealedRewardIds + revealedRewardId
+        } else {
+            currentPerm.revealedRewardIds
+        }
+        mutateWorkingPermanentState { perm ->
+            perm.copy(
+                completedPuzzleIds = perm.completedPuzzleIds + puzzleId,
+                revealedRewardIds = nextRevealed
+            )
+        }
+        return true
+    }
+
+    /**
+     * Records a reward becoming revealed (e.g., after a breakable is destroyed by player or enemy).
+     */
+    fun recordRewardRevealed(rewardId: String): Boolean {
+        val state = _uiState.value
+        val currentPerm = state.workingPermanentState ?: state.currentRecord?.permanentState ?: return false
+        if (rewardId in currentPerm.revealedRewardIds || rewardId in currentPerm.collectedRewardIds) {
+            return false
+        }
+        mutateWorkingPermanentState { perm ->
+            perm.copy(revealedRewardIds = perm.revealedRewardIds + rewardId)
+        }
+        return true
+    }
+
+    /**
+     * Atomically applies a one-time or partial Aes reward pickup to working permanent state,
+     * rejecting duplicate collection if [rewardId] is already marked collected.
+     */
+    fun recordRewardCollected(
+        rewardId: String,
+        collectedAes: Long,
+        remainingAes: Long,
+        fullyCollected: Boolean
+    ): Boolean {
+        if (collectedAes < 0L || remainingAes < 0L) return false
+        val state = _uiState.value
+        val currentPerm = state.workingPermanentState ?: state.currentRecord?.permanentState ?: return false
+        if (rewardId in currentPerm.collectedRewardIds) return false
+        mutateWorkingPermanentState { perm ->
+            if (rewardId in perm.collectedRewardIds) return@mutateWorkingPermanentState perm
+            val nextRemaining = perm.rewardRemainingAesById.toMutableMap()
+            val nextCollected = if (fullyCollected || remainingAes == 0L) {
+                nextRemaining.remove(rewardId)
+                perm.collectedRewardIds + rewardId
+            } else {
+                nextRemaining[rewardId] = remainingAes
+                perm.collectedRewardIds
+            }
+            perm.copy(
+                carriedAes = perm.carriedAes + collectedAes,
+                revealedRewardIds = perm.revealedRewardIds + rewardId,
+                collectedRewardIds = nextCollected,
+                rewardRemainingAesById = nextRemaining
+            )
+        }
+        return true
+    }
+
+    /**
      * Manual save enforcing [AdventureSaveEligibility] and preserving existing retry checkpoints.
      */
     suspend fun saveManually(): AdventureSessionEventResult {

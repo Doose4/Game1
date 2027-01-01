@@ -8,6 +8,7 @@ import com.example.game.ProjectileEntity
 import com.example.game.RoomRect
 import com.example.game.TrainingCombat
 import com.example.game.Vec2
+import com.example.game.environment.EnvironmentProjectileHit
 import com.example.game.movement.CollisionSystem
 import kotlin.math.max
 import kotlin.math.min
@@ -67,7 +68,17 @@ object ProjectileSystem {
             knockbackOrigin: Vec2,
             events: MutableList<EngineEvent>
         ) -> Unit,
-        events: MutableList<EngineEvent>
+        events: MutableList<EngineEvent>,
+        findEnvironmentHit: ((start: Vec2, end: Vec2, radius: Float) -> EnvironmentProjectileHit?)? = null,
+        onHitEnvironment: ((
+            hit: EnvironmentProjectileHit,
+            direction: Vec2,
+            fromPlayer: Boolean,
+            sourceElement: ElementType,
+            knockbackUnits: Float,
+            sourceEnemyId: Int?,
+            events: MutableList<EngineEvent>
+        ) -> Unit)? = null
     ) {
         val toRemove = mutableListOf<Int>()
         for (i in projectiles.indices) {
@@ -93,6 +104,25 @@ object ProjectileSystem {
                         bestEnemyT = hitT
                         bestEnemyIdx = ei
                     }
+                }
+                val envHit = findEnvironmentHit?.invoke(p.position, stepEnd, p.radius)
+                val envT = envHit?.hitFraction
+                if (envHit != null && envT != null &&
+                    (obsT == null || envT <= obsT) &&
+                    (bestEnemyIdx < 0 || envT < bestEnemyT)
+                ) {
+                    val projDir = if (traveled > 1e-4f) p.velocity.normalized() else Vec2(0f, -1f)
+                    onHitEnvironment?.invoke(
+                        envHit,
+                        projDir,
+                        true,
+                        p.liveAttackElement,
+                        p.knockbackTargetUnits,
+                        null,
+                        events
+                    )
+                    toRemove += i
+                    continue
                 }
                 if (bestEnemyIdx >= 0 && (obsT == null || bestEnemyT <= obsT)) {
                     val projDir = if (traveled > 1e-4f) p.velocity.normalized() else Vec2(0f, -1f)
@@ -131,6 +161,25 @@ object ProjectileSystem {
                     circleCenter = playerPos,
                     circleRadius = TrainingCombat.PLAYER_COLLISION_RADIUS + p.radius
                 )
+                val envHit = findEnvironmentHit?.invoke(p.position, stepEnd, p.radius)
+                val envT = envHit?.hitFraction
+                if (envHit != null && envT != null &&
+                    (obsT == null || envT <= obsT) &&
+                    (playerHitT == null || envT < playerHitT)
+                ) {
+                    val projDir = if (traveled > 1e-4f) p.velocity.normalized() else Vec2(0f, 1f)
+                    onHitEnvironment?.invoke(
+                        envHit,
+                        projDir,
+                        false,
+                        p.liveAttackElement,
+                        p.enemyProjectileKnockbackUnits,
+                        p.sourceEnemyId,
+                        events
+                    )
+                    toRemove += i
+                    continue
+                }
                 if (playerHitT != null && (obsT == null || playerHitT <= obsT)) {
                     onHitPlayer(
                         p.neutralAttackHundredths,

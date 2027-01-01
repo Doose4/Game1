@@ -171,7 +171,11 @@ data class AdventurePermanentState(
     val carriedAes: Long = STARTING_CARRIED_AES,
     val storedAes: Long = 0L,
     val naniDefeatSupplyEligible: Boolean = false,
-    val resolvedDefeatEventIds: Set<String> = emptySet()
+    val resolvedDefeatEventIds: Set<String> = emptySet(),
+    val completedPuzzleIds: Set<String> = emptySet(),
+    val revealedRewardIds: Set<String> = emptySet(),
+    val collectedRewardIds: Set<String> = emptySet(),
+    val rewardRemainingAesById: Map<String, Long> = emptyMap()
 ) {
     fun characterTrack(): ProgressionTrack = ProgressionTrack.restore(characterXpUnits)
 
@@ -322,6 +326,15 @@ object AdventureValidation {
         require(state.carriedAes >= 0L) { "carriedAes must be non-negative (was ${state.carriedAes})." }
         require(state.storedAes >= 0L) { "storedAes must be non-negative (was ${state.storedAes})." }
         state.resolvedDefeatEventIds.forEach { requireSafeId(it, "resolvedDefeatEventId") }
+        state.completedPuzzleIds.forEach { requireSafeId(it, "completedPuzzleId") }
+        state.revealedRewardIds.forEach { requireSafeId(it, "revealedRewardId") }
+        state.collectedRewardIds.forEach { requireSafeId(it, "collectedRewardId") }
+        state.rewardRemainingAesById.forEach { (rewardId, remaining) ->
+            requireSafeId(rewardId, "rewardRemainingAesById.key")
+            require(remaining >= 0L) {
+                "rewardRemainingAesById['$rewardId'] must be non-negative (was $remaining)."
+            }
+        }
     }
 
     fun validateResume(state: AdventureResumeState) {
@@ -371,7 +384,11 @@ internal data class PermanentStatePayloadDto(
     val carriedAes: Long? = null,
     val storedAes: Long? = null,
     val naniDefeatSupplyEligible: Boolean? = null,
-    val resolvedDefeatEventIds: List<String>? = null
+    val resolvedDefeatEventIds: List<String>? = null,
+    val completedPuzzleIds: List<String>? = null,
+    val revealedRewardIds: List<String>? = null,
+    val collectedRewardIds: List<String>? = null,
+    val rewardRemainingAesById: Map<String, Long>? = null
 )
 
 internal data class LevelUpSnapshotDto(
@@ -501,7 +518,12 @@ object AdventureJsonCodec {
             carriedAes = state.carriedAes,
             storedAes = state.storedAes,
             naniDefeatSupplyEligible = state.naniDefeatSupplyEligible,
-            resolvedDefeatEventIds = state.resolvedDefeatEventIds.toList()
+            resolvedDefeatEventIds = state.resolvedDefeatEventIds.toList(),
+            completedPuzzleIds = state.completedPuzzleIds.takeIf { it.isNotEmpty() }?.sorted(),
+            revealedRewardIds = state.revealedRewardIds.takeIf { it.isNotEmpty() }?.sorted(),
+            collectedRewardIds = state.collectedRewardIds.takeIf { it.isNotEmpty() }?.sorted(),
+            rewardRemainingAesById = state.rewardRemainingAesById.takeIf { it.isNotEmpty() }
+                ?.toSortedMap()
         )
         return permanentAdapter.toJson(dto)
     }
@@ -605,6 +627,26 @@ object AdventureJsonCodec {
                 dto.resolvedDefeatEventIds ?: emptyList(),
                 "resolvedDefeatEventIds"
             )
+            val completedPuzzles = requireDistinctStrings(
+                dto.completedPuzzleIds ?: emptyList(),
+                "completedPuzzleIds"
+            )
+            val revealedRewards = requireDistinctStrings(
+                dto.revealedRewardIds ?: emptyList(),
+                "revealedRewardIds"
+            )
+            val collectedRewards = requireDistinctStrings(
+                dto.collectedRewardIds ?: emptyList(),
+                "collectedRewardIds"
+            )
+            val rewardRemainingAes = LinkedHashMap<String, Long>()
+            (dto.rewardRemainingAesById ?: emptyMap()).forEach { (k, v) ->
+                val validId = AdventureValidation.requireSafeId(k, "rewardRemainingAesById.key")
+                require(v >= 0L) {
+                    "rewardRemainingAesById['$validId'] must be non-negative (was $v)."
+                }
+                rewardRemainingAes[validId] = v
+            }
 
             val state = AdventurePermanentState(
                 heroName = dto.heroName ?: throw IllegalArgumentException("Missing heroName."),
@@ -633,7 +675,11 @@ object AdventureJsonCodec {
                 carriedAes = dto.carriedAes ?: AdventurePermanentState.STARTING_CARRIED_AES,
                 storedAes = dto.storedAes ?: 0L,
                 naniDefeatSupplyEligible = dto.naniDefeatSupplyEligible ?: false,
-                resolvedDefeatEventIds = Collections.unmodifiableSet(resolvedDefeats)
+                resolvedDefeatEventIds = Collections.unmodifiableSet(resolvedDefeats),
+                completedPuzzleIds = Collections.unmodifiableSet(completedPuzzles),
+                revealedRewardIds = Collections.unmodifiableSet(revealedRewards),
+                collectedRewardIds = Collections.unmodifiableSet(collectedRewards),
+                rewardRemainingAesById = Collections.unmodifiableMap(rewardRemainingAes)
             )
             AdventureValidation.validatePermanent(state)
             AdventureDecodeResult.Success(

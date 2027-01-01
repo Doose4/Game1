@@ -206,7 +206,7 @@ fun GameHud(
             val statusAlpha = resolveVerticalStatusBarAlpha(
                 currentHp = frame.trainingPlayerHp,
                 maxHp = frame.trainingPlayerMaxHp,
-                isInCombat = frame.enemies.any { it.isTrainingEnemy },
+                isInCombat = frame.enemies.any { it.isHostileCombatant },
                 isActiveTraining = frame.isLiveNeutralCombatActive,
                 isSafeZone = frame.zone.isSafeZone
             )

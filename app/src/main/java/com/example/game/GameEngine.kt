@@ -2,6 +2,11 @@ package com.example.game
 
 import com.example.data.AdventurePermanentState
 import com.example.data.AdventureResumeState
+import com.example.game.adventure.AdventureRoomResolution
+import com.example.game.adventure.DefaultProductionEnemyProfileResolver
+import com.example.game.adventure.ProductionAdventureRoomResolver
+import com.example.game.adventure.ProductionEncounterRuntime
+import com.example.game.adventure.ProductionEnemyProfileResolver
 import com.example.game.combat.ActiveKnockback
 import com.example.game.combat.CombatDamageCalculator
 import com.example.game.combat.CombatDamageDirection
@@ -37,6 +42,10 @@ import com.example.game.equipment.EquipmentPermissionEvaluator
 import com.example.game.equipment.EquipmentSlot
 import com.example.game.equipment.LiveBaseAbilitySpecs
 import com.example.game.equipment.ResolvedAbilitySpec
+import com.example.game.environment.ActiveEnvironmentSnapshot
+import com.example.game.environment.EnvironmentConfig
+import com.example.game.environment.EnvironmentSystem
+import com.example.game.environment.SizeCategory
 import com.example.game.movement.CollisionSystem
 import com.example.game.progression.CharacterStatsCalculator
 import com.example.game.progression.EnemyDamageLedger
@@ -55,14 +64,36 @@ import kotlin.random.Random
  * [CombatDamageCalculator]/[CombatDamageResolver], and cooldown sharing to
  * [LiveAbilityCooldownCalculator].
  */
+enum class EngineSessionMode {
+    LEGACY_IDLE,
+    ADVENTURE,
+    TRAINING
+}
+
 class GameEngine @JvmOverloads constructor(
     val heroName: String = "Wanderer",
     private val zoneRegistry: ZoneRegistry = RoomRegistry,
     initialDebugTrainingRoomEnabled: Boolean = false,
-    neutralDamageRandomSource: DamageRandomSource? = null
+    neutralDamageRandomSource: DamageRandomSource? = null,
+    private val productionEnemyResolver: ProductionEnemyProfileResolver = DefaultProductionEnemyProfileResolver,
+    private val environmentConfig: EnvironmentConfig = EnvironmentConfig.DEFAULT,
+    var playerSizeCategory: SizeCategory = SizeCategory.MEDIUM
 ) {
+    private var sessionMode: EngineSessionMode = if (initialDebugTrainingRoomEnabled) {
+        EngineSessionMode.TRAINING
+    } else {
+        EngineSessionMode.LEGACY_IDLE
+    }
     private var debugTrainingRoomEnabled: Boolean = initialDebugTrainingRoomEnabled
     private var adventureRoomActive: Boolean = false
+    private var activeAdventurePermanent: AdventurePermanentState? = null
+    private var activeAdventureResume: AdventureResumeState? = null
+    private var adventureVisitDefeatedPlacements: MutableSet<String> = mutableSetOf()
+    private val productionEncounterRuntime = ProductionEncounterRuntime(productionEnemyResolver)
+    private val environmentSystem = EnvironmentSystem(environmentConfig)
+    private var adventureTransitionInFlight: Boolean = false
+    private var pendingProductionDefeatEventKey: String? = null
+    private var productionDefeatSeq: Long = 0L
     private var adventurePermanentStats: PermanentCharacterStats? = null
     private var adventureNeutralLevel: Int = NeutralAbilitySpecs.BASELINE_ELEMENT_LEVEL
     private var adventureDefenseTrainingRanks: Long = 0L
@@ -71,7 +102,9 @@ class GameEngine @JvmOverloads constructor(
     private var zone: ZoneDefinition = if (initialDebugTrainingRoomEnabled) {
         DebugTrainingRoom.createDefinition()
     } else {
-        zoneRegistry.get(OpeningAdventureRoom.ROOM_ID)
+        zoneRegistry.findById(OpeningAdventureRoom.ROOM_ID)
+            ?: zoneRegistry.allZones.firstOrNull()
+            ?: OpeningAdventureRoom.createDefinition()
     }
     private var playerPos: Vec2 = zone.defaultSpawn
     private var playerFacing: Vec2 = if (initialDebugTrainingRoomEnabled) {
@@ -118,6 +151,7 @@ class GameEngine @JvmOverloads constructor(
     private var neutralCastLockSec: Float = 0f
     private var composureRemainingSec: Float = 0f
     private var activeTrainingEncounter: TrainingEncounter = TrainingEncounter.TRAINING_TARGET
+    private var environmentalPracticeIncludeHostile: Boolean = false
     private var trainingPlayerHp: Int = DebugTrainingRoom.TRAINING_PLAYER_MAX_HP
     private var trainingPlayerMaxHp: Int = DebugTrainingRoom.TRAINING_PLAYER_MAX_HP
     private var trainingDefeatResetSec: Float = 0f
@@ -160,7 +194,7 @@ class GameEngine @JvmOverloads constructor(
             get() = this@GameEngine.enemyKnockbacks
         override val knockbackConfig: KnockbackConfig get() = this@GameEngine.knockbackConfig
         override val isDefeatResetActive: Boolean
-            get() = !isLiveNeutralCombatActive() || trainingDefeatResetSec > 0f
+            get() = !isLiveNeutralCombatActive() || trainingDefeatResetSec > 0f || pendingProductionDefeatEventKey != null
 
         override fun allocateEntityId(): Int = nextEntityId++
         override fun moveWithCollision(pos: Vec2, radius: Float, delta: Vec2): Vec2 =
@@ -182,14 +216,32 @@ class GameEngine @JvmOverloads constructor(
             hpBefore: Int,
             newHp: Int
         ) {
-            if (sourceElement != null) {
+            if (isAdventureRoomActive()) {
+                if (sourceElement != null) {
+                    productionEncounterRuntime.recordDamage(enemyId, sourceElement, hpBefore, newHp)
+                } else {
+                    productionEncounterRuntime.recordUnattributedDamage(enemyId, hpBefore, newHp)
+                }
+            } else if (sourceElement != null) {
                 trainingProgression?.recordDamage(enemyId, sourceElement, hpBefore, newHp)
             } else {
                 trainingProgression?.recordUnattributedDamage(enemyId, hpBefore, newHp)
             }
         }
-        override fun onEnemyDefeated(enemy: EnemyEntity) = handleTrainingEnemyDefeated(enemy)
+        override fun onEnemyDefeated(enemy: EnemyEntity) {
+            if (enemy.isProductionEnemy) {
+                handleProductionEnemyDefeated(enemy, queuedEvents)
+            } else {
+                handleTrainingEnemyDefeated(enemy)
+            }
+        }
         override fun flushPendingTrainingClear() = this@GameEngine.flushPendingTrainingClear()
+        override fun resolveEnemySpec(enemy: EnemyEntity): TrainingEnemySpec? =
+            if (enemy.isProductionEnemy) {
+                productionEncounterRuntime.combatSpecForEntity(enemy)
+            } else {
+                TrainingCombat.specFor(enemy.enemyId)
+            }
         override fun applyIncomingHitToPlayer(
             attackStatHundredths: Long,
             abilityPower: Double,
@@ -205,6 +257,90 @@ class GameEngine @JvmOverloads constructor(
             knockbackOrigin = knockbackOrigin,
             events = events
         )
+        override fun onEnemyMeleeAttackEnvironment(
+            enemy: EnemyEntity,
+            origin: Vec2,
+            direction: Vec2,
+            reach: Float,
+            halfWidth: Float,
+            knockbackUnits: Float,
+            events: MutableList<EngineEvent>
+        ) {
+            environmentSystem.applyMeleeAttack(
+                origin = origin,
+                direction = direction,
+                reach = reach,
+                halfWidth = halfWidth,
+                appliedKnockback = knockbackUnits,
+                sourceElement = null,
+                fromEnemy = true,
+                sourceEntityKey = "ENEMY_${enemy.id}",
+                sourceEnemyId = enemy.id,
+                obstacles = zone.obstacles,
+                events = events
+            )
+        }
+        override fun onEnemyCircleAttackEnvironment(
+            enemy: EnemyEntity,
+            center: Vec2,
+            radius: Float,
+            knockbackUnits: Float,
+            events: MutableList<EngineEvent>
+        ) {
+            environmentSystem.applyCircleAttack(
+                center = center,
+                radius = radius,
+                appliedKnockback = knockbackUnits,
+                sourceElement = null,
+                fromEnemy = true,
+                sourceEntityKey = "ENEMY_${enemy.id}",
+                sourceEnemyId = enemy.id,
+                events = events
+            )
+        }
+    }
+
+    private val environmentImpactCallbacks = object : EnvironmentSystem.CombatImpactCallbacks {
+        override fun onBoulderHitPlayer(
+            boulderId: String,
+            damage: Int,
+            impactSpeed: Float,
+            sourceElement: ElementType?,
+            fromEnemy: Boolean,
+            events: MutableList<EngineEvent>
+        ) {
+            applyEnvironmentalDamageToPlayer(
+                boulderId = boulderId,
+                damage = damage,
+                impactSpeed = impactSpeed,
+                sourceElement = sourceElement,
+                fromEnemy = fromEnemy,
+                events = events
+            )
+        }
+
+        override fun onBoulderHitEnemy(
+            enemyIndex: Int,
+            enemy: EnemyEntity,
+            boulderId: String,
+            damage: Int,
+            impactSpeed: Float,
+            sourceElement: ElementType?,
+            fromEnemy: Boolean,
+            sourceEnemyId: Int?,
+            events: MutableList<EngineEvent>
+        ) {
+            applyEnvironmentalDamageToEnemy(
+                enemyIndex = enemyIndex,
+                boulderId = boulderId,
+                damage = damage,
+                impactSpeed = impactSpeed,
+                sourceElement = sourceElement,
+                fromEnemy = fromEnemy,
+                sourceEnemyId = sourceEnemyId,
+                events = events
+            )
+        }
     }
 
     init {
@@ -216,7 +352,7 @@ class GameEngine @JvmOverloads constructor(
             moveInput = Vec2.Zero
             return
         }
-        if (defeatHoldRemainingSec > 0f || (isLiveNeutralCombatActive() && trainingDefeatResetSec > 0f)) {
+        if (defeatHoldRemainingSec > 0f || pendingProductionDefeatEventKey != null || (isLiveNeutralCombatActive() && trainingDefeatResetSec > 0f)) {
             moveInput = Vec2.Zero
             return
         }
@@ -238,13 +374,13 @@ class GameEngine @JvmOverloads constructor(
     }
 
     fun isTrainingRoomActive(): Boolean =
-        debugTrainingRoomEnabled && zone.id == DebugTrainingRoom.ZONE_ID
+        sessionMode == EngineSessionMode.TRAINING && zone.id == DebugTrainingRoom.ZONE_ID
 
     fun isAdventureRoomActive(): Boolean =
-        adventureRoomActive && zone.id == OpeningAdventureRoom.ROOM_ID
+        sessionMode == EngineSessionMode.ADVENTURE && adventureRoomActive
 
     fun isLiveNeutralCombatActive(): Boolean =
-        isAdventureRoomActive() || isTrainingRoomActive()
+        (isAdventureRoomActive() && zone.allowLiveCombat) || isTrainingRoomActive()
 
     fun isTrainingRoomExitLocked(): Boolean =
         isTrainingRoomActive() && enemies.any {
@@ -254,21 +390,83 @@ class GameEngine @JvmOverloads constructor(
                 )
         }
 
+    fun isEncounterLockedForAdventure(): Boolean =
+        isAdventureRoomActive() && zone.isLockedEncounter && enemies.any { it.isProductionEnemy && it.hp > 0 }
+
+    private fun isTrainingWaveLocked(): Boolean {
+        val session = trainingProgression
+        return isTrainingRoomActive() && session != null &&
+            (session.interWaveTimerSec > 0f || !trainingEncounterComplete)
+    }
+
     fun getEnemyAttackStateForTest(enemyId: Int): EnemyAttackRuntimeState? =
         enemyAttackStates[enemyId]
 
     /**
-     * Loads the production opening room (13.1.01) directly from persisted adventure state.
-     * Restores exact `actualHp` without auto-healing, clears all transient combat state,
-     * and enables live Neutral Strike, Slingshot, and Composure outside DEBUG_TRAINING.
+     * Resolves and loads a production adventure room and entrance from [zoneRegistry].
+     * Never mutates engine state or overwrites saved data when the room or entrance is invalid.
+     * Restores exact `actualHp` without auto-healing and clears transient combat state.
      */
     fun enterAdventureRoom(
         permanentState: AdventurePermanentState,
         resumeState: AdventureResumeState
-    ) {
+    ): AdventureRoomResolution {
+        val resolution = ProductionAdventureRoomResolver.resolve(
+            zoneRegistry = zoneRegistry,
+            roomId = resumeState.roomId,
+            entranceId = resumeState.entranceId
+        )
+        if (resolution !is AdventureRoomResolution.Resolved) {
+            return resolution
+        }
         clearTrainingCombatState()
+        productionEncounterRuntime.clear()
+        productionEncounterRuntime.resetVisitRewards()
+        pendingProductionDefeatEventKey = null
+        defeatHoldRemainingSec = 0f
+        adventureTransitionInFlight = false
+        sessionMode = EngineSessionMode.ADVENTURE
         adventureRoomActive = true
         debugTrainingRoomEnabled = false
+        activeAdventureResume = resumeState.copy(
+            entranceId = resolution.resolvedEntranceId,
+            dungeonId = resumeState.dungeonId ?: resolution.zone.dungeonId,
+            sectionId = resumeState.sectionId ?: resolution.zone.sectionId,
+            checkpointId = resumeState.checkpointId ?: resolution.zone.checkpointId
+        )
+        adventureVisitDefeatedPlacements = resumeState.defeatedEnemyPlacementIds.toMutableSet()
+        syncAdventurePermanentState(permanentState)
+
+        loadZoneInternal(
+            targetZone = resolution.zone,
+            spawnPos = resolution.spawnPos,
+            initialFacing = resolution.initialFacing
+        )
+        val spawned = productionEncounterRuntime.spawnEnemiesForRoom(
+            zone = resolution.zone,
+            defeatedPlacementIds = adventureVisitDefeatedPlacements,
+            nextEntityId = { nextEntityId++ }
+        )
+        enemies += spawned
+        lastExitLockedState = isEncounterLockedForAdventure()
+
+        val maxHp = (adventurePermanentStats?.maxHpWhole ?: 1L).toInt().coerceAtLeast(1)
+        val actualHp = permanentState.actualHp.toInt().coerceIn(0, maxHp)
+        trainingPlayerMaxHp = maxHp
+        trainingPlayerHp = actualHp
+        playerMaxHp = maxHp
+        playerHp = actualHp
+        selectedElement = ElementType.NEUTRAL
+        showBanner("${resolution.zone.title} (${resolution.zone.id})", 2.4f)
+        return resolution
+    }
+
+    /**
+     * Updates derived adventure stats and loadouts from authoritative [AdventurePermanentState]
+     * without resetting the room or healing the player.
+     */
+    fun syncAdventurePermanentState(permanentState: AdventurePermanentState) {
+        activeAdventurePermanent = permanentState
         val charLevel = ExperienceCurve.levelForXpUnits(permanentState.characterXpUnits)
         val trainingRanks = permanentState.training.toDomain().toCharacterTrainingRanks()
         val stats = CharacterStatsCalculator.calculate(
@@ -282,19 +480,21 @@ class GameEngine @JvmOverloads constructor(
             ?: NeutralAbilitySpecs.BASELINE_ELEMENT_LEVEL
         adventureDefenseTrainingRanks = trainingRanks.defenseRanks
         adventureCharacterXpProgress = permanentState.characterTrack().progressRatio.toFloat().coerceIn(0f, 1f)
-
-        val roomDef = OpeningAdventureRoom.createDefinition()
-        loadZoneInternal(roomDef, roomDef.defaultSpawn, initialFacing = OpeningAdventureRoom.INITIAL_FACING)
         liveCombatLoadout = permanentState.combatLoadout
         equipmentLoadout = permanentState.equipmentLoadout
         val maxHp = stats.maxHpWhole.toInt().coerceAtLeast(1)
-        val actualHp = permanentState.actualHp.toInt().coerceIn(0, maxHp)
         trainingPlayerMaxHp = maxHp
-        trainingPlayerHp = actualHp
         playerMaxHp = maxHp
-        playerHp = actualHp
-        selectedElement = ElementType.NEUTRAL
-        showBanner("${OpeningAdventureRoom.TITLE} (${resumeState.roomId})", 2.4f)
+    }
+
+    fun completeAdventureTransition(targetResume: AdventureResumeState) {
+        activeAdventureResume = targetResume
+        adventureVisitDefeatedPlacements = targetResume.defeatedEnemyPlacementIds.toMutableSet()
+        adventureTransitionInFlight = false
+    }
+
+    fun clearAdventureTransitionInFlight() {
+        adventureTransitionInFlight = false
     }
 
     /**
@@ -302,7 +502,15 @@ class GameEngine @JvmOverloads constructor(
      * Intended strictly for the isolated BuildConfig.DEBUG Training Grounds session.
      */
     fun enterStandaloneTrainingGrounds() {
+        sessionMode = EngineSessionMode.TRAINING
         adventureRoomActive = false
+        activeAdventurePermanent = null
+        activeAdventureResume = null
+        adventureVisitDefeatedPlacements.clear()
+        productionEncounterRuntime.clear()
+        productionEncounterRuntime.resetVisitRewards()
+        pendingProductionDefeatEventKey = null
+        adventureTransitionInFlight = false
         adventurePermanentStats = null
         adventureNeutralLevel = NeutralAbilitySpecs.BASELINE_ELEMENT_LEVEL
         adventureDefenseTrainingRanks = 0L
@@ -384,17 +592,16 @@ class GameEngine @JvmOverloads constructor(
         allowTrainingDummyException: Boolean = isTrainingRoomActive()
     ): EquipmentChangePermission {
         val dummyAllowed = allowTrainingDummyException && isTrainingRoomActive()
-        val session = trainingProgression
-        val isWaveLocked = isTrainingRoomActive() &&
-            session != null &&
-            (session.interWaveTimerSec > 0f || !trainingEncounterComplete)
+        val isWaveLocked = isTrainingWaveLocked() || isEncounterLockedForAdventure()
         return EquipmentPermissionEvaluator.evaluate(
             enemies = enemies,
             allowTrainingDummyException = dummyAllowed,
             isEncounterWaveLocked = isWaveLocked,
             isAttackCommitted = pendingLiveCast != null,
-            isDisplacementUnresolved = playerKnockback != null || trainingPlayerStaggerSec > 0f,
-            isDefeated = defeatHoldRemainingSec > 0f || (isLiveNeutralCombatActive() && trainingDefeatResetSec > 0f)
+            isDisplacementUnresolved = playerKnockback != null || trainingPlayerStaggerSec > 0f ||
+                (playerKnockback?.let { it.wallContacted && !it.wallPenaltyResolved } == true),
+            isDefeated = defeatHoldRemainingSec > 0f || pendingProductionDefeatEventKey != null ||
+                (isLiveNeutralCombatActive() && trainingDefeatResetSec > 0f)
         )
     }
 
@@ -588,11 +795,13 @@ class GameEngine @JvmOverloads constructor(
 
     fun castLiveAbility(element: ElementType, gesture: CombatKeyGesture): Boolean {
         if (!isLiveNeutralCombatActive()) return false
-        if (defeatHoldRemainingSec > 0f || trainingDefeatResetSec > 0f) return false
+        if (defeatHoldRemainingSec > 0f || pendingProductionDefeatEventKey != null || trainingDefeatResetSec > 0f) return false
         if (trainingPlayerStaggerSec > 0f || playerKnockback != null) return false
         val activeLoadout = liveCombatLoadout()
         if (!activeLoadout.isEquipped(element)) return false
-        val gestureUnlocked = if (activeTrainingEncounter == TrainingEncounter.EARTH_PROGRESSION) {
+        val gestureUnlocked = if (isAdventureRoomActive()) {
+            element == ElementType.NEUTRAL
+        } else if (activeTrainingEncounter == TrainingEncounter.EARTH_PROGRESSION) {
             earthProgression?.isGestureUnlocked(element, gesture) == true
         } else {
             effectiveTrainingAbilityPreset().isGestureUnlocked(element, gesture)
@@ -611,7 +820,7 @@ class GameEngine @JvmOverloads constructor(
 
     fun castNeutralAbility(ability: NeutralAbility): Boolean {
         if (!isLiveNeutralCombatActive()) return false
-        if (defeatHoldRemainingSec > 0f || trainingDefeatResetSec > 0f) return false
+        if (defeatHoldRemainingSec > 0f || pendingProductionDefeatEventKey != null || trainingDefeatResetSec > 0f) return false
         if (trainingPlayerStaggerSec > 0f || playerKnockback != null) return false
         if (pendingLiveCast != null) return false
         if (neutralCastLockSec > 0f) return false
@@ -795,6 +1004,18 @@ class GameEngine @JvmOverloads constructor(
                     )
                     if (pendingTrainingClearOnWaveEnd) break
                 }
+                environmentSystem.applyMeleeAttack(
+                    origin = playerPos,
+                    direction = cast.committedFacing,
+                    reach = reach,
+                    halfWidth = halfWidth,
+                    appliedKnockback = cast.knockbackTargetUnits,
+                    sourceElement = ElementType.EARTH,
+                    fromEnemy = false,
+                    sourceEntityKey = EnvironmentSystem.PLAYER_CREATURE_KEY,
+                    obstacles = zone.obstacles,
+                    events = events
+                )
                 flushPendingTrainingClear()
             }
 
@@ -914,6 +1135,18 @@ class GameEngine @JvmOverloads constructor(
             )
             if (pendingTrainingClearOnWaveEnd) break
         }
+        environmentSystem.applyMeleeAttack(
+            origin = playerPos,
+            direction = dir,
+            reach = resolved.reachUnits,
+            halfWidth = resolved.halfWidthUnits,
+            appliedKnockback = resolved.knockbackUnits,
+            sourceElement = ElementType.NEUTRAL,
+            fromEnemy = false,
+            sourceEntityKey = EnvironmentSystem.PLAYER_CREATURE_KEY,
+            obstacles = zone.obstacles,
+            events = queuedEvents
+        )
         flushPendingTrainingClear()
         return true
     }
@@ -990,6 +1223,21 @@ class GameEngine @JvmOverloads constructor(
         return true
     }
 
+    fun setEnvironmentalPracticeIncludeHostile(enabled: Boolean): Boolean {
+        if (!isTrainingRoomActive()) return false
+        if (environmentalPracticeIncludeHostile == enabled) return false
+        environmentalPracticeIncludeHostile = enabled
+        if (activeTrainingEncounter == TrainingEncounter.ENVIRONMENTAL_PRACTICE) {
+            val label = if (enabled) {
+                "Environmental Practice · Hostile Rat added."
+            } else {
+                "Environmental Practice · Hostile Rat removed."
+            }
+            resetActiveTrainingEncounter(bannerText = label, preserveSequenceProgress = false)
+        }
+        return true
+    }
+
     private fun spawnAndRegisterOpeningWave(session: TrainingProgressionSession) {
         session.clearActiveEnemyTracking()
         val spawns = TrainingCombat.spawnOpeningWave(session.waveIndex) { nextEntityId++ }
@@ -1041,12 +1289,15 @@ class GameEngine @JvmOverloads constructor(
         pendingTrainingClearOnWaveEnd = false
         moveInput = Vec2.Zero
         if (zone.id == DebugTrainingRoom.ZONE_ID) {
-            val obstacles = if (activeTrainingEncounter == TrainingEncounter.KNOCKBACK_PRACTICE) {
-                DebugTrainingRoom.createKnockbackPracticeObstacles()
-            } else {
-                emptyList()
+            zone = when (activeTrainingEncounter) {
+                TrainingEncounter.KNOCKBACK_PRACTICE -> DebugTrainingRoom.createDefinition(
+                    obstacles = DebugTrainingRoom.createKnockbackPracticeObstacles()
+                )
+                TrainingEncounter.ENVIRONMENTAL_PRACTICE ->
+                    DebugTrainingRoom.createEnvironmentalPracticeDefinition()
+                else -> DebugTrainingRoom.createDefinition()
             }
-            zone = DebugTrainingRoom.createDefinition(obstacles = obstacles)
+            environmentSystem.loadRoom(roomId = zone.id, definition = zone.environment)
         }
         playerPos = clampToZoneShape(DebugTrainingRoom.DEFAULT_SPAWN)
         playerFacing = DebugTrainingRoom.INITIAL_FACING
@@ -1111,6 +1362,15 @@ class GameEngine @JvmOverloads constructor(
                 trainingPlayerMaxHp = stats.maxHpWhole.toInt()
                 trainingPlayerHp = trainingPlayerMaxHp
                 enemies += TrainingCombat.spawnEncounter(activeTrainingEncounter) { nextEntityId++ }
+                if (activeTrainingEncounter == TrainingEncounter.ENVIRONMENTAL_PRACTICE &&
+                    environmentalPracticeIncludeHostile
+                ) {
+                    enemies += TrainingCombat.createEnemy(
+                        entityId = nextEntityId++,
+                        spec = TrainingCombat.COMMON_RAT_SPEC,
+                        position = DebugTrainingRoom.ENV_PRACTICE_HOSTILE_RAT_POS
+                    )
+                }
             }
         }
         syncExitLockTransitionEvent(lockReason = activeTrainingEncounter.displayName)
@@ -1187,6 +1447,7 @@ class GameEngine @JvmOverloads constructor(
             bannerTimerSec -= dt
             if (bannerTimerSec <= 0f) activeBanner = null
         }
+        environmentSystem.tickCooldowns(dt)
 
         if (elementCooldowns.isNotEmpty()) {
             cooldownScratchKeys.clear()
@@ -1228,6 +1489,13 @@ class GameEngine @JvmOverloads constructor(
                 levelUpNoticeText = null
                 neutralLevelUpNoticeText = null
             }
+        }
+        if (isAdventureRoomActive() && pendingProductionDefeatEventKey != null) {
+            moveInput = Vec2.Zero
+            if (defeatHoldRemainingSec > 0f) {
+                defeatHoldRemainingSec = max(0f, defeatHoldRemainingSec - dt)
+            }
+            return events
         }
         if (isLiveNeutralCombatActive() && trainingDefeatResetSec > 0f) {
             trainingDefeatResetSec = max(0f, trainingDefeatResetSec - dt)
@@ -1282,8 +1550,17 @@ class GameEngine @JvmOverloads constructor(
         } else if (moveInput.length() > 0.05f) {
             playerFacing = moveInput.normalized()
             val prevPos = playerPos
-            val step = moveInput * (basePlayerSpeed * dt)
-            playerPos = moveWithCollision(playerPos, 18f, step)
+            playerPos = environmentSystem.movePlayerWithEnvironment(
+                playerPos = playerPos,
+                playerRadius = 18f,
+                moveInput = moveInput,
+                baseSpeed = basePlayerSpeed,
+                dt = dt,
+                walkableRects = zone.walkableRects,
+                obstacles = zone.obstacles,
+                enemies = enemies,
+                events = events
+            )
             isPlayerMovingThisTick = playerPos.distanceTo(prevPos) > 0.01f
         }
 
@@ -1324,7 +1601,8 @@ class GameEngine @JvmOverloads constructor(
             }
         }
 
-        val exit = if (isTrainingRoomExitLocked()) {
+        val exitLockedNow = isTrainingRoomExitLocked() || isEncounterLockedForAdventure()
+        val exit = if (exitLockedNow || adventureTransitionInFlight || pendingProductionDefeatEventKey != null) {
             null
         } else {
             zone.exits.firstOrNull {
@@ -1334,8 +1612,47 @@ class GameEngine @JvmOverloads constructor(
         if (exit != null) {
             val nextZone = zoneRegistry.findById(exit.targetZone)
             if (nextZone != null) {
-                loadZoneInternal(nextZone, exit.spawnPos)
-                events += EngineEvent.ZoneChanged(nextZone.id)
+                val previousZoneId = zone.id
+                if (isAdventureRoomActive()) {
+                    val resolvedDest = ProductionAdventureRoomResolver.resolveForExit(nextZone, exit)
+                    val sameSection = activeAdventureResume?.sectionId == null ||
+                        nextZone.sectionId == null ||
+                        activeAdventureResume?.sectionId == nextZone.sectionId
+                    if (!sameSection) {
+                        adventureVisitDefeatedPlacements.clear()
+                        productionEncounterRuntime.resetVisitRewards()
+                    }
+                    adventureTransitionInFlight = true
+                    cancelPendingLiveCast()
+                    clearKnockbackState()
+                    enemyAttackStates.clear()
+                    productionEncounterRuntime.clear()
+                    loadZoneInternal(resolvedDest.zone, resolvedDest.spawnPos, resolvedDest.initialFacing)
+                    val spawned = productionEncounterRuntime.spawnEnemiesForRoom(
+                        zone = resolvedDest.zone,
+                        defeatedPlacementIds = adventureVisitDefeatedPlacements,
+                        nextEntityId = { nextEntityId++ }
+                    )
+                    enemies += spawned
+                    lastExitLockedState = isEncounterLockedForAdventure()
+                    events += EngineEvent.ZoneChanged(
+                        newZone = resolvedDest.zone.id,
+                        previousZone = previousZoneId,
+                        entranceId = resolvedDest.resolvedEntranceId,
+                        dungeonId = resolvedDest.zone.dungeonId ?: activeAdventureResume?.dungeonId,
+                        sectionId = resolvedDest.zone.sectionId ?: activeAdventureResume?.sectionId,
+                        checkpointId = resolvedDest.zone.checkpointId,
+                        isLockedEncounter = resolvedDest.zone.isLockedEncounter,
+                        isHometown = resolvedDest.zone.isHometown
+                    )
+                } else {
+                    loadZoneInternal(nextZone, exit.spawnPos)
+                    events += EngineEvent.ZoneChanged(
+                        newZone = nextZone.id,
+                        previousZone = previousZoneId,
+                        entranceId = exit.targetEntranceId
+                    )
+                }
                 return events
             }
         }
@@ -1365,7 +1682,32 @@ class GameEngine @JvmOverloads constructor(
                 )
             },
             onHitPlayer = ::applyIncomingTrainingDamageToPlayer,
-            events = events
+            events = events,
+            findEnvironmentHit = if (environmentSystem.hasActiveEnvironment) {
+                { start, end, radius -> environmentSystem.findClosestProjectileHit(start, end, radius) }
+            } else {
+                null
+            },
+            onHitEnvironment = if (environmentSystem.hasActiveEnvironment) {
+                { hit, dir, fromPlayer, elem, kbUnits, srcEnemyId, ev ->
+                    environmentSystem.handleProjectileHit(
+                        hit = hit,
+                        direction = dir,
+                        appliedKnockback = kbUnits,
+                        sourceElement = if (fromPlayer) elem else null,
+                        fromEnemy = !fromPlayer,
+                        sourceEntityKey = if (fromPlayer) {
+                            EnvironmentSystem.PLAYER_CREATURE_KEY
+                        } else {
+                            srcEnemyId?.let { "ENEMY_$it" }
+                        },
+                        sourceEnemyId = srcEnemyId,
+                        events = ev
+                    )
+                }
+            } else {
+                null
+            }
         )
         if (defeatHoldRemainingSec <= 0f) {
             updateGroundEffects(dt)
@@ -1373,10 +1715,49 @@ class GameEngine @JvmOverloads constructor(
         if (defeatHoldRemainingSec <= 0f) {
             TrainingEnemyUpdater.updateEnemies(enemyUpdaterHost, dt, events)
         }
+        if (environmentSystem.hasActiveEnvironment && defeatHoldRemainingSec <= 0f) {
+            environmentSystem.updateLaunchedBoulders(
+                dt = dt,
+                walkableRects = zone.walkableRects,
+                obstacles = zone.obstacles,
+                playerPos = playerPos,
+                playerRadius = 18f,
+                playerSize = playerSizeCategory,
+                enemies = enemies,
+                callbacks = environmentImpactCallbacks,
+                events = events
+            )
+            environmentSystem.updatePlatesAndPuzzles(
+                playerPos = playerPos,
+                playerRadius = 18f,
+                enemies = enemies,
+                events = events
+            )
+            val pickups = environmentSystem.collectNearbyRewards(
+                playerPos = playerPos,
+                playerRadius = 18f,
+                events = events
+            )
+            if (pickups.isNotEmpty()) {
+                val totalAes = pickups.sumOf { it.collectedAes }
+                if (totalAes > 0L) {
+                    spawnFloatingText("+$totalAes AES", playerPos + Vec2(0f, -42f), GamePalette.BURNISHED_GOLD)
+                    events += EngineEvent.SoundTriggered(GameSoundEffect.HEAL)
+                }
+            }
+        }
 
         if (queuedEvents.isNotEmpty()) {
             events += queuedEvents
             queuedEvents.clear()
+        }
+        val initialEventCount = events.size
+        for (ei in 0 until initialEventCount) {
+            val ev = events[ei]
+            if (ev is EngineEvent.EnvironmentalFeedback) {
+                if (ev.shakeIntensity > 0f) screenShake = max(screenShake, ev.shakeIntensity)
+                if (ev.playSound) events.add(EngineEvent.SoundTriggered(GameSoundEffect.HIT))
+            }
         }
 
         for (idx in floatingTexts.indices.reversed()) {
@@ -1498,7 +1879,11 @@ class GameEngine @JvmOverloads constructor(
             events += EngineEvent.PlayerDamaged(kb.wallImpactDamage)
         }
         if (trainingPlayerHp <= 0) {
-            triggerTrainingDefeatReset(events)
+            if (isAdventureRoomActive()) {
+                triggerProductionDefeat(events)
+            } else {
+                triggerTrainingDefeatReset(events)
+            }
         } else {
             events += EngineEvent.SoundTriggered(GameSoundEffect.PLAYER_HURT)
         }
@@ -1521,6 +1906,28 @@ class GameEngine @JvmOverloads constructor(
         events += EngineEvent.SoundTriggered(GameSoundEffect.DEFEAT)
     }
 
+    private fun triggerProductionDefeat(events: MutableList<EngineEvent>) {
+        if (pendingProductionDefeatEventKey != null) return
+        productionDefeatSeq += 1L
+        val safeRoom = zone.id.replace('.', '_')
+        val eventKey = "DEFEAT_${safeRoom}_$productionDefeatSeq"
+        pendingProductionDefeatEventKey = eventKey
+        defeatHoldRemainingSec = DebugTrainingRoom.TRAINING_DEFEAT_RESET_SEC
+        cancelPendingLiveCast()
+        stoneguardState.clear()
+        clearKnockbackState()
+        enemyAttackStates.values.forEach { it.clearActiveAttack() }
+        moveInput = Vec2.Zero
+        removeEnemyTelegraphs(enemyId = null)
+        showBanner("Defeated — recovering at checkpoint…", DebugTrainingRoom.TRAINING_DEFEAT_RESET_SEC)
+        events += EngineEvent.SoundTriggered(GameSoundEffect.DEFEAT)
+        events += EngineEvent.ProductionPlayerDefeated(
+            roomId = zone.id,
+            defeatEventKey = eventKey,
+            isOpeningDefeatExempt = zone.isOpeningDefeatExempt
+        )
+    }
+
     private fun applyIncomingTrainingDamageToPlayer(
         attackStatHundredths: Long,
         abilityPower: Double,
@@ -1529,7 +1936,7 @@ class GameEngine @JvmOverloads constructor(
         knockbackOrigin: Vec2,
         events: MutableList<EngineEvent>
     ) {
-        if (!isLiveNeutralCombatActive() || trainingDefeatResetSec > 0f) return
+        if (!isLiveNeutralCombatActive() || trainingDefeatResetSec > 0f || pendingProductionDefeatEventKey != null) return
         val defenderStats = currentNeutralCombatStats()
         val (_, dmgLong) = TrainingCombat.resolveIncomingAttack(
             attackStatHundredths = attackStatHundredths,
@@ -1569,7 +1976,11 @@ class GameEngine @JvmOverloads constructor(
         )
 
         if (trainingPlayerHp <= 0) {
-            triggerTrainingDefeatReset(events)
+            if (isAdventureRoomActive()) {
+                triggerProductionDefeat(events)
+            } else {
+                triggerTrainingDefeatReset(events)
+            }
             return
         }
 
@@ -1691,11 +2102,13 @@ class GameEngine @JvmOverloads constructor(
         val enemy = enemies[index]
         if (enemy.hp <= 0) return
 
-        val defenseHundredths = if (enemy.isTrainingEnemy) {
-            TrainingCombat.specFor(enemy.enemyId).defenseHundredths
-        } else {
-            DebugTrainingRoom.TRAINING_TARGET_DEFENSE_HUNDREDTHS
+        val combatSpec = when {
+            enemy.isProductionEnemy -> productionEncounterRuntime.combatSpecForEntity(enemy)
+            enemy.isTrainingEnemy -> TrainingCombat.specFor(enemy.enemyId)
+            else -> null
         }
+        val defenseHundredths = combatSpec?.defenseHundredths
+            ?: DebugTrainingRoom.TRAINING_TARGET_DEFENSE_HUNDREDTHS
         val rawResult = CombatDamageCalculator.calculateFromHundredths(
             attackStatHundredths = attackStatHundredths,
             defenseStatHundredths = defenseHundredths,
@@ -1712,9 +2125,8 @@ class GameEngine @JvmOverloads constructor(
         )
         val finalDmgLong = resolution.finalDamage
         val multiConfig = MultiAttackEnemyCatalog.configFor(enemy.enemyId)
-        val multiState = if (multiConfig != null) {
-            val spec = TrainingCombat.specFor(enemy.enemyId)
-            enemyAttackStates.getOrPut(enemy.id) { EnemyAttackRuntimeState(spec.initialDelaySec) }
+        val multiState = if (multiConfig != null && combatSpec != null) {
+            enemyAttackStates.getOrPut(enemy.id) { EnemyAttackRuntimeState(combatSpec.initialDelaySec) }
         } else {
             null
         }
@@ -1745,7 +2157,11 @@ class GameEngine @JvmOverloads constructor(
         val newHpLong = max(0L, hpBefore.toLong() - actualHpDamage)
         val newHp = newHpLong.toInt()
         var updated = enemy.copy(hp = newHp)
-        trainingProgression?.recordDamage(enemy.id, attackElement, hpBefore, newHp)
+        if (enemy.isProductionEnemy) {
+            productionEncounterRuntime.recordDamage(enemy.id, attackElement, hpBefore, newHp)
+        } else {
+            trainingProgression?.recordDamage(enemy.id, attackElement, hpBefore, newHp)
+        }
 
         if (multiConfig != null && multiState != null &&
             multiConfig.stoneguardTriggerHpFraction > 0f &&
@@ -1783,8 +2199,8 @@ class GameEngine @JvmOverloads constructor(
             )
         }
         val shouldInterrupt = enemyShieldBroke || (!hadEnemyShield && effectiveKb > 0f)
-        if (newHpLong > 0L && updated.isTrainingEnemy && (effectiveKb > 0f || shouldInterrupt)) {
-            val spec = TrainingCombat.specFor(updated.enemyId)
+        if (newHpLong > 0L && updated.isHostileCombatant && combatSpec != null && (effectiveKb > 0f || shouldInterrupt)) {
+            val spec = combatSpec
             if (effectiveKb > 0f) {
                 enemyKnockbacks[updated.id] = ActiveKnockback(
                     direction = knockbackDirection.normalized(),
@@ -1822,11 +2238,63 @@ class GameEngine @JvmOverloads constructor(
                 updated.isTrainingTarget -> {
                     trainingTargetRespawnSec = DebugTrainingRoom.TRAINING_TARGET_RESPAWN_SEC
                 }
+                updated.isProductionEnemy -> {
+                    handleProductionEnemyDefeated(updated, events ?: queuedEvents)
+                }
                 updated.isTrainingEnemy -> {
                     handleTrainingEnemyDefeated(updated)
                 }
             }
         }
+    }
+
+    private fun handleProductionEnemyDefeated(
+        updated: EnemyEntity,
+        events: MutableList<EngineEvent>
+    ) {
+        enemyKnockbacks.remove(updated.id)
+        enemyAttackStates.remove(updated.id)
+        removeEnemyTelegraphs(updated.id)
+        val reward = productionEncounterRuntime.onEnemyDefeated(
+            entityId = updated.id,
+            defeatedPlacementIds = adventureVisitDefeatedPlacements
+        )
+        if (reward != null) {
+            adventureVisitDefeatedPlacements.add(reward.placementId)
+            val basePerm = activeAdventurePermanent
+            if (basePerm != null) {
+                val updatedPerm = ProductionEncounterRuntime.applyRewardToPermanentState(
+                    permanentState = basePerm,
+                    characterXpUnits = reward.characterXpUnits,
+                    elementXpUnitsByElement = reward.elementXpUnitsByElement,
+                    trainingStat = reward.trainingStat,
+                    trainingPoints = reward.trainingPoints,
+                    actualHpAfter = trainingPlayerHp.toLong()
+                )
+                syncAdventurePermanentState(updatedPerm)
+                trainingPlayerHp = updatedPerm.actualHp.toInt().coerceIn(0, trainingPlayerMaxHp)
+                playerHp = trainingPlayerHp
+            }
+            val xpWhole = reward.characterXpUnits / ExperienceRewardCalculator.XP_UNITS_PER_WHOLE_XP
+            if (xpWhole > 0L) {
+                spawnFloatingText(
+                    "+$xpWhole XP",
+                    updated.position + Vec2(0f, -44f),
+                    GamePalette.BURNISHED_GOLD
+                )
+            }
+            events += EngineEvent.ProductionEnemyDefeated(
+                roomId = zone.id,
+                placementId = reward.placementId,
+                enemyId = reward.enemyId,
+                characterXpUnits = reward.characterXpUnits,
+                elementXpUnitsByElement = reward.elementXpUnitsByElement,
+                trainingStat = reward.trainingStat,
+                trainingPoints = reward.trainingPoints,
+                actualHpAfter = trainingPlayerHp
+            )
+        }
+        lastExitLockedState = isEncounterLockedForAdventure()
     }
 
     internal fun loadDebugTrainingZoneForTest(
@@ -1888,6 +2356,15 @@ class GameEngine @JvmOverloads constructor(
         if (enteringTraining) {
             enemies += DebugTrainingRoom.createTrainingTarget(nextEntityId++)
         }
+        val activePerm = if (isAdventureRoomActive()) activeAdventurePermanent else null
+        environmentSystem.loadRoom(
+            roomId = targetZone.id,
+            definition = targetZone.environment,
+            persistentCompletedPuzzleIds = activePerm?.completedPuzzleIds ?: emptySet(),
+            persistentRevealedRewardIds = activePerm?.revealedRewardIds ?: emptySet(),
+            persistentCollectedRewardIds = activePerm?.collectedRewardIds ?: emptySet(),
+            persistentRewardRemainingAesById = activePerm?.rewardRemainingAesById ?: emptyMap()
+        )
         lastExitLockedState = isTrainingRoomExitLocked()
 
         ambientParticles.clear()
@@ -1923,7 +2400,7 @@ class GameEngine @JvmOverloads constructor(
         delta: Vec2,
         preferredDirection: Vec2 = delta
     ): CollisionSystem.CollisionMoveResult =
-        CollisionSystem.moveWithCollisionDetailed(
+        environmentSystem.moveEnemyWithEnvironmentDetailed(
             pos = pos,
             radius = radius,
             delta = delta,
@@ -1933,13 +2410,167 @@ class GameEngine @JvmOverloads constructor(
         )
 
     private fun moveWithCollision(pos: Vec2, radius: Float, delta: Vec2): Vec2 =
-        CollisionSystem.moveWithCollision(
+        environmentSystem.moveEnemyWithEnvironment(
             pos = pos,
             radius = radius,
             delta = delta,
             walkableRects = zone.walkableRects,
             obstacles = zone.obstacles
         )
+
+    fun captureEnvironmentSnapshot(): ActiveEnvironmentSnapshot =
+        environmentSystem.captureActiveSnapshot()
+
+    fun restoreEnvironmentSnapshot(snapshot: ActiveEnvironmentSnapshot) {
+        environmentSystem.restoreActiveSnapshot(snapshot)
+    }
+
+    private fun applyEnvironmentalDamageToPlayer(
+        boulderId: String,
+        damage: Int,
+        impactSpeed: Float,
+        sourceElement: ElementType?,
+        fromEnemy: Boolean,
+        events: MutableList<EngineEvent>
+    ) {
+        if (trainingDefeatResetSec > 0f || pendingProductionDefeatEventKey != null) return
+        val hadShield = stoneguardState.isActive
+        val absorb = stoneguardState.absorbDamage(damage.toLong())
+        val actualHpDamage = absorb.actualHpDamage
+        if (absorb.absorbedDamage > 0) {
+            spawnFloatingText(
+                "GUARD -${absorb.absorbedDamage}",
+                playerPos + Vec2(0f, -44f),
+                GamePalette.EARTH_GREEN
+            )
+        }
+        if (absorb.broke) {
+            events += EngineEvent.StoneguardBroken(
+                preHitKnockbackMultiplier = absorb.preHitKnockbackMultiplier
+            )
+        }
+        if (actualHpDamage > 0L) {
+            trainingPlayerHp = max(0L, trainingPlayerHp.toLong() - actualHpDamage).toInt()
+            if (isAdventureRoomActive()) playerHp = trainingPlayerHp
+            spawnFloatingText("IMPACT -$actualHpDamage", playerPos + Vec2(0f, -28f), GamePalette.CRIMSON_DANGER)
+            events += EngineEvent.PlayerDamaged(actualHpDamage.toInt())
+        } else if (damage > 0 && hadShield) {
+            spawnFloatingText("GUARD", playerPos + Vec2(0f, -28f), GamePalette.EARTH_GREEN)
+        }
+        events += EngineEvent.EnvironmentalImpact(
+            boulderId = boulderId,
+            isPlayer = true,
+            enemyId = null,
+            damage = actualHpDamage.toInt(),
+            impactSpeed = impactSpeed,
+            sourceElement = sourceElement,
+            fromEnemy = fromEnemy
+        )
+        if (damage > 0) {
+            screenShake = max(screenShake, 3.5f)
+            events += EngineEvent.SoundTriggered(GameSoundEffect.PLAYER_HURT)
+        }
+        if (trainingPlayerHp <= 0) {
+            if (isAdventureRoomActive()) {
+                triggerProductionDefeat(events)
+            } else {
+                triggerTrainingDefeatReset(events)
+            }
+        }
+    }
+
+    private fun applyEnvironmentalDamageToEnemy(
+        enemyIndex: Int,
+        boulderId: String,
+        damage: Int,
+        impactSpeed: Float,
+        sourceElement: ElementType?,
+        fromEnemy: Boolean,
+        sourceEnemyId: Int?,
+        events: MutableList<EngineEvent>
+    ) {
+        if (enemyIndex !in enemies.indices) return
+        val enemy = enemies[enemyIndex]
+        if (enemy.hp <= 0) return
+
+        val combatSpec = when {
+            enemy.isProductionEnemy -> productionEncounterRuntime.combatSpecForEntity(enemy)
+            enemy.isTrainingEnemy -> TrainingCombat.specFor(enemy.enemyId)
+            else -> null
+        }
+        val multiConfig = MultiAttackEnemyCatalog.configFor(enemy.enemyId)
+        val multiState = if (multiConfig != null && combatSpec != null) {
+            enemyAttackStates.getOrPut(enemy.id) { EnemyAttackRuntimeState(combatSpec.initialDelaySec) }
+        } else {
+            null
+        }
+
+        var actualHpDamage = damage.toLong().coerceAtLeast(0L)
+        if (multiState != null && multiState.stoneguard.isActive) {
+            val absorb = multiState.stoneguard.absorbDamage(actualHpDamage)
+            actualHpDamage = absorb.actualHpDamage
+            if (absorb.absorbedDamage > 0) {
+                spawnFloatingText(
+                    "GUARD -${absorb.absorbedDamage}",
+                    enemy.position + Vec2(0f, -44f),
+                    GamePalette.EARTH_GREEN
+                )
+            }
+            if (absorb.broke) {
+                events += EngineEvent.StoneguardBroken(absorb.preHitKnockbackMultiplier)
+            }
+        }
+
+        val hpBefore = enemy.hp
+        val rawNewHp = max(0L, hpBefore.toLong() - actualHpDamage).toInt()
+        val protectTrainerSelfDefeat = fromEnemy && multiConfig != null && multiConfig.selfWallMinHp > 0
+        val newHp = if (protectTrainerSelfDefeat) {
+            max(multiConfig.selfWallMinHp, rawNewHp)
+        } else {
+            rawNewHp
+        }
+        val actualRemoved = max(0, hpBefore - newHp)
+        val updated = enemy.copy(hp = newHp)
+        enemies[enemyIndex] = updated
+
+        if (actualRemoved > 0) {
+            if (enemy.isProductionEnemy) {
+                if (sourceElement != null && !fromEnemy) {
+                    productionEncounterRuntime.recordDamage(enemy.id, sourceElement, hpBefore, newHp)
+                } else {
+                    productionEncounterRuntime.recordUnattributedDamage(enemy.id, hpBefore, newHp)
+                }
+            } else {
+                if (sourceElement != null && !fromEnemy) {
+                    trainingProgression?.recordDamage(enemy.id, sourceElement, hpBefore, newHp)
+                } else {
+                    trainingProgression?.recordUnattributedDamage(enemy.id, hpBefore, newHp)
+                }
+            }
+            spawnFloatingText("IMPACT -$actualRemoved", enemy.position + Vec2(0f, -24f), GamePalette.CRIMSON_DANGER)
+        }
+        events += EngineEvent.EnvironmentalImpact(
+            boulderId = boulderId,
+            isPlayer = false,
+            enemyId = enemy.id,
+            damage = actualRemoved,
+            impactSpeed = impactSpeed,
+            sourceElement = if (fromEnemy) null else sourceElement,
+            fromEnemy = fromEnemy
+        )
+        if (damage > 0) {
+            events += EngineEvent.SoundTriggered(GameSoundEffect.HIT)
+        }
+        if (newHp <= 0) {
+            when {
+                updated.isTrainingTarget -> {
+                    trainingTargetRespawnSec = DebugTrainingRoom.TRAINING_TARGET_RESPAWN_SEC
+                }
+                updated.isProductionEnemy -> handleProductionEnemyDefeated(updated, events)
+                updated.isTrainingEnemy -> handleTrainingEnemyDefeated(updated)
+            }
+        }
+    }
 
     private fun clampToZoneShape(pos: Vec2, margin: Float = CollisionSystem.DEFAULT_CLAMP_MARGIN): Vec2 =
         CollisionSystem.clampToZoneShape(
@@ -2075,7 +2706,16 @@ class GameEngine @JvmOverloads constructor(
                 else -> 0f
             },
             simulationElapsedSec = simulationElapsedSec,
-            isPlayerMoving = isPlayerMovingThisTick
+            isPlayerMoving = isPlayerMovingThisTick,
+            isAdventureMode = isAdventureRoomActive(),
+            isEncounterLocked = isEncounterLockedForAdventure(),
+            isEncounterWaveLocked = isTrainingWaveLocked(),
+            isDefeatPending = pendingProductionDefeatEventKey != null || trainingDefeatResetSec > 0f,
+            boulders = if (environmentSystem.hasActiveEnvironment) environmentSystem.currentBoulders() else emptyList(),
+            breakables = if (environmentSystem.hasActiveEnvironment) environmentSystem.currentBreakables() else emptyList(),
+            pressurePlates = if (environmentSystem.hasActiveEnvironment) environmentSystem.currentPlates() else emptyList(),
+            rewards = if (environmentSystem.hasActiveEnvironment) environmentSystem.currentRewards() else emptyList(),
+            environmentalPracticeIncludeHostile = environmentalPracticeIncludeHostile
         )
     }
 

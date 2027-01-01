@@ -16,11 +16,14 @@ data class EnemySpec(
     val attackRange: Float,
     val windUpSec: Float,
     val cooldownSec: Float,
-    val shardReward: Int,
+    @Deprecated("Legacy campaign shard currency retired; retained only for existing JSON compatibility until MasterData import.")
+    val shardReward: Int = 0,
     val isMiniBoss: Boolean = false,
     val isBoss: Boolean = false,
     val bossId: String? = null,
+    @Deprecated("Legacy sigil progression retired; retained only for existing JSON compatibility until MasterData import.")
     val rewardSigil: ElementType? = null,
+    @Deprecated("Legacy strong-element unlock retired; retained only for existing JSON compatibility until MasterData import.")
     val unlocksStrongElement: ElementType? = null
 )
 

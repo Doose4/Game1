@@ -1,13 +1,26 @@
 package com.example.game
 
+import com.example.game.environment.RoomEnvironmentDef
+
 /**
  * Reusable room/zone schema and registry definitions shared across production rooms,
  * Training Grounds, JSON content loaders, and rendering.
  */
+data class RoomEntrance(
+    val id: String,
+    val spawnPos: Vec2,
+    val facing: Vec2 = Vec2(0f, -1f)
+)
+
 data class EnemySpawn(
     val enemyId: String,
-    val position: Vec2
-)
+    val position: Vec2,
+    val placementId: String? = null
+) {
+    fun resolvedPlacementId(zoneId: String, index: Int): String =
+        placementId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: "PL_${zoneId.replace('.', '_')}_$index"
+}
 
 data class ZoneDefinition(
     val id: String,
@@ -31,7 +44,16 @@ data class ZoneDefinition(
     val compassOrder: Int? = null,
     val compassDescription: String? = null,
     val compassRegion: String? = null,
-    val floorVisualKey: String? = null
+    val floorVisualKey: String? = null,
+    val dungeonId: String? = null,
+    val sectionId: String? = null,
+    val checkpointId: String? = null,
+    val entrances: List<RoomEntrance> = emptyList(),
+    val isLockedEncounter: Boolean = false,
+    val isHometown: Boolean = false,
+    val allowLiveCombat: Boolean = true,
+    val isOpeningDefeatExempt: Boolean = false,
+    val environment: RoomEnvironmentDef = RoomEnvironmentDef.EMPTY
 )
 
 enum class ZoneCatalogSource {

@@ -55,6 +55,24 @@ object TrainingEnemyUpdater {
             knockbackOrigin: Vec2,
             events: MutableList<EngineEvent>
         )
+        fun resolveEnemySpec(enemy: EnemyEntity): TrainingEnemySpec? =
+            TrainingCombat.specFor(enemy.enemyId)
+        fun onEnemyMeleeAttackEnvironment(
+            enemy: EnemyEntity,
+            origin: Vec2,
+            direction: Vec2,
+            reach: Float,
+            halfWidth: Float,
+            knockbackUnits: Float,
+            events: MutableList<EngineEvent>
+        ) {}
+        fun onEnemyCircleAttackEnvironment(
+            enemy: EnemyEntity,
+            center: Vec2,
+            radius: Float,
+            knockbackUnits: Float,
+            events: MutableList<EngineEvent>
+        ) {}
     }
 
     fun updateEnemies(host: Host, dt: Float, events: MutableList<EngineEvent>) {
@@ -62,7 +80,7 @@ object TrainingEnemyUpdater {
         for (i in host.enemies.indices) {
             val enemy = host.enemies[i]
             if (enemy.hp <= 0 || enemy.isTrainingTarget) continue
-            if (enemy.isTrainingEnemy) {
+            if (enemy.isHostileCombatant) {
                 updateTrainingEnemy(host, i, enemy, dt, events)
                 if (host.isDefeatResetActive) return
             }
@@ -78,7 +96,7 @@ object TrainingEnemyUpdater {
         events: MutableList<EngineEvent>
     ) {
         if (host.isDefeatResetActive) return
-        val spec = TrainingCombat.specFor(initial.enemyId)
+        val spec = host.resolveEnemySpec(initial) ?: return
         val multiConfig = MultiAttackEnemyCatalog.configFor(initial.enemyId)
         if (multiConfig != null) {
             updateMultiAttackTrainingEnemy(host, index, initial, spec, multiConfig, dt, events)
@@ -175,6 +193,13 @@ object TrainingEnemyUpdater {
                             position = host.moveWithCollision(enemy.position, enemy.radius, lungeDelta)
                         )
                     }
+                    host.onEnemyCircleAttackEnvironment(
+                        enemy = enemy,
+                        center = TrainingCombat.telegraphCenter(enemy, spec),
+                        radius = spec.telegraphRadius,
+                        knockbackUnits = spec.knockbackUnits,
+                        events = events
+                    )
                     if (didHit) {
                         host.applyIncomingHitToPlayer(
                             attackStatHundredths = spec.closeAttackHundredths,
@@ -249,6 +274,13 @@ object TrainingEnemyUpdater {
                 preferredDirection = state.chargeDirection
             )
             enemy = enemy.copy(position = moveRes.position)
+            host.onEnemyCircleAttackEnvironment(
+                enemy = enemy,
+                center = enemy.position,
+                radius = enemy.radius + 4f,
+                knockbackUnits = chargeSpec.knockbackUnits,
+                events = events
+            )
             if (!state.chargeHasHitPlayer &&
                 playerPos.distanceTo(enemy.position) <= enemy.radius + TrainingCombat.PLAYER_COLLISION_RADIUS + 4f
             ) {
@@ -378,6 +410,25 @@ object TrainingEnemyUpdater {
                     when (atk.geometry) {
                         EnemyAttackGeometry.MELEE_RECT,
                         EnemyAttackGeometry.GROUND_CIRCLE -> {
+                            if (atk.geometry == EnemyAttackGeometry.MELEE_RECT) {
+                                host.onEnemyMeleeAttackEnvironment(
+                                    enemy = enemy,
+                                    origin = enemy.position,
+                                    direction = enemy.facing.normalized(),
+                                    reach = atk.reach,
+                                    halfWidth = atk.width * 0.5f,
+                                    knockbackUnits = atk.knockbackUnits,
+                                    events = events
+                                )
+                            } else {
+                                host.onEnemyCircleAttackEnvironment(
+                                    enemy = enemy,
+                                    center = enemy.position,
+                                    radius = atk.radius,
+                                    knockbackUnits = atk.knockbackUnits,
+                                    events = events
+                                )
+                            }
                             val didHit = MultiAttackEnemyCatalog.doesInstantAttackHitPlayer(enemy, atk, playerPos)
                             if (didHit) {
                                 host.applyIncomingHitToPlayer(
@@ -426,7 +477,8 @@ object TrainingEnemyUpdater {
                                 liveAttackElement = ElementType.EARTH,
                                 liveAttackElementLevel = spec.attackingElementLevel,
                                 enemyProjectileKnockbackUnits = atk.knockbackUnits,
-                                enemyProjectileOrigin = enemy.position
+                                enemyProjectileOrigin = enemy.position,
+                                sourceEnemyId = enemy.id
                             )
                             events += EngineEvent.SoundTriggered(GameSoundEffect.CAST_FAR)
                             state.clearActiveAttack()

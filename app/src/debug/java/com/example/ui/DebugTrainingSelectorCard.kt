@@ -65,12 +65,14 @@ internal fun TrainingEncounterSelectorCard(
     selectedEncounter: TrainingEncounter,
     selectedCharacterLevel: Int,
     selectedAbilityPreset: TrainingAbilityPreset,
+    environmentalPracticeIncludeHostile: Boolean = false,
     trainingProgression: TrainingProgressionSummary?,
     earthProgression: EarthProgressionSummary?,
     equipmentLoadout: EquipmentLoadout,
     equipmentPermission: EquipmentChangePermission,
     textScaleFactor: Float,
     onSelectEncounter: (TrainingEncounter) -> Unit,
+    onToggleEnvironmentalPracticeHostile: (Boolean) -> Unit = {},
     onSelectCharacterLevel: (Int) -> Unit,
     onSelectAbilityPreset: (TrainingAbilityPreset) -> Unit,
     onAdvanceEarthProgressionToPeon: () -> Unit,
@@ -253,6 +255,58 @@ internal fun TrainingEncounterSelectorCard(
                                 text = "Active",
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = (10f * textScaleFactor).sp),
                                 color = BurnishedGold
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (selectedEncounter == TrainingEncounter.ENVIRONMENTAL_PRACTICE) {
+                Surface(
+                    shape = CutCornerShape(8.dp),
+                    color = ObsidianVoid.copy(alpha = 0.72f),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (environmentalPracticeIncludeHostile) FireRed.copy(alpha = 0.75f) else SlateBorder
+                    ),
+                    modifier = Modifier.fillMaxWidth().testTag("training_env_options_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Environmental Practice Options",
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = (12f * textScaleFactor).sp),
+                            color = BurnishedGold
+                        )
+                        Text(
+                            text = "Push boulder left/right to plates (0.15s hold). North bridge blocks boulders. Smash branch for 2 simulated Aes.",
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = (11f * textScaleFactor).sp),
+                            color = MutedSteel
+                        )
+                        OutlinedButton(
+                            onClick = { onToggleEnvironmentalPracticeHostile(!environmentalPracticeIncludeHostile) },
+                            shape = CutCornerShape(6.dp),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (environmentalPracticeIncludeHostile) FireRed else EarthGreen
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("training_env_toggle_hostile")
+                        ) {
+                            Text(
+                                text = if (environmentalPracticeIncludeHostile) {
+                                    "Optional Hostile Rat: ON (Disable)"
+                                } else {
+                                    "Optional Hostile Rat: OFF (Enable)"
+                                },
+                                color = if (environmentalPracticeIncludeHostile) FireRed else EarthGreen,
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = (12f * textScaleFactor).sp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }

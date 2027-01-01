@@ -52,6 +52,10 @@ enum class TrainingEncounter(
     EARTH_PROGRESSION(
         displayName = "Earth Progression",
         subtitle = "Debug sim · Trainer (Lv 2) -> Peon (Lv 4)"
+    ),
+    ENVIRONMENTAL_PRACTICE(
+        displayName = "Environmental Practice",
+        subtitle = "Boulder, bridge, plates, branch & sparkle (2 Aes)"
     )
 }
 
@@ -351,6 +355,9 @@ object TrainingCombat {
         TrainingEncounter.EARTH_PEON -> listOf(
             createEnemy(nextId(), EARTH_PEON_SPEC, EARTH_PEON_SPAWN)
         )
+        TrainingEncounter.ENVIRONMENTAL_PRACTICE -> listOf(
+            DebugTrainingRoom.createEnvironmentalPracticeTarget(nextId())
+        )
     }
 
     /**
@@ -504,7 +511,7 @@ object TrainingCombat {
      * slightly different sides without flipping sign if the other Rat is defeated.
      */
     fun lateralBiasSignFor(enemy: EnemyEntity, allEnemies: List<EnemyEntity>): Float {
-        val activePeers = allEnemies.count { it.isTrainingEnemy && it.hp > 0 }
+        val activePeers = allEnemies.count { it.isHostileCombatant && it.hp > 0 }
         if (activePeers < 2) return 0f
         return if (enemy.id % 2 == 0) 1f else -1f
     }
@@ -542,7 +549,7 @@ object TrainingCombat {
         allEnemies: List<EnemyEntity>,
         dt: Float
     ): Vec2 {
-        if (!enemy.isTrainingEnemy || enemy.hp <= 0 || enemy.phase == EnemyAiPhase.WIND_UP) {
+        if (!enemy.isHostileCombatant || enemy.hp <= 0 || enemy.phase == EnemyAiPhase.WIND_UP) {
             return Vec2.Zero
         }
         var pushX = 0f
@@ -550,7 +557,7 @@ object TrainingCombat {
         var maxOverlap = 0f
 
         for (other in allEnemies) {
-            if (!other.isTrainingEnemy || other.hp <= 0 || other.id == enemy.id) continue
+            if (!other.isHostileCombatant || other.hp <= 0 || other.id == enemy.id) continue
             val preferred = preferredSeparationDistance(enemy, other)
             val dx = enemy.position.x - other.position.x
             val dy = enemy.position.y - other.position.y

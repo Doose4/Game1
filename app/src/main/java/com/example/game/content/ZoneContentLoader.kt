@@ -10,6 +10,7 @@ import com.example.game.InteractableType
 import com.example.game.MapDialogueRegistry
 import com.example.game.ObstacleKind
 import com.example.game.ObstacleRect
+import com.example.game.RoomEntrance
 import com.example.game.RoomRect
 import com.example.game.RoomRegistry
 import com.example.game.Vec2
@@ -53,6 +54,12 @@ data class ObstacleRectJsonDto(
     val visualKey: String? = null
 )
 
+data class RoomEntranceJsonDto(
+    val id: String? = null,
+    val spawnPos: Vec2JsonDto? = null,
+    val facing: Vec2JsonDto? = null
+)
+
 data class ZoneExitJsonDto(
     val label: String? = null,
     val direction: String? = null,
@@ -60,7 +67,8 @@ data class ZoneExitJsonDto(
     val radius: Float? = null,
     val targetZone: String? = null,
     val spawnPos: Vec2JsonDto? = null,
-    val accentColor: String? = null
+    val accentColor: String? = null,
+    val targetEntranceId: String? = null
 )
 
 data class InteractableNodeJsonDto(
@@ -76,7 +84,8 @@ data class EnemySpawnJsonDto(
     val enemyId: String? = null,
     val id: String? = null,
     val archetype: String? = null,
-    val position: Vec2JsonDto? = null
+    val position: Vec2JsonDto? = null,
+    val placementId: String? = null
 )
 
 data class ZoneJsonDto(
@@ -101,7 +110,15 @@ data class ZoneJsonDto(
     val compassOrder: Int? = null,
     val compassDescription: String? = null,
     val compassRegion: String? = null,
-    val floorVisualKey: String? = null
+    val floorVisualKey: String? = null,
+    val dungeonId: String? = null,
+    val sectionId: String? = null,
+    val checkpointId: String? = null,
+    val entrances: List<RoomEntranceJsonDto?>? = null,
+    val isLockedEncounter: Boolean? = null,
+    val isHometown: Boolean? = null,
+    val allowLiveCombat: Boolean? = null,
+    val isOpeningDefeatExempt: Boolean? = null
 )
 
 data class ZoneValidationError(
@@ -312,7 +329,7 @@ object ZoneContentValidator {
 
             val title = requireNonBlankString(dto.title, fileName, zoneLabel, "title", errors)
             val subtitle = requireNonBlankString(dto.subtitle, fileName, zoneLabel, "subtitle", errors)
-            val virtueTheme = requireNonBlankString(dto.virtueTheme, fileName, zoneLabel, "virtueTheme", errors)
+            val virtueTheme = dto.virtueTheme?.trim().orEmpty()
             val difficultyLabel = requireNonBlankString(dto.difficultyLabel, fileName, zoneLabel, "difficultyLabel", errors)
 
             val worldWidth = requirePositiveFloat(dto.worldWidth, fileName, zoneLabel, "worldWidth", errors)
@@ -329,6 +346,7 @@ object ZoneContentValidator {
             val walkableRects = parseWalkableRects(dto.walkableRects, fileName, zoneLabel, errors)
             val obstacles = parseObstacles(dto.obstacles, fileName, zoneLabel, errors)
             val exits = parseExits(dto.exits, fileName, zoneLabel, errors)
+            val entrances = parseEntrances(dto.entrances, fileName, zoneLabel, walkableRects, obstacles, errors)
             val interactables = parseInteractables(
                 rawList = dto.interactables,
                 fileName = fileName,
@@ -339,7 +357,7 @@ object ZoneContentValidator {
                 expectedRefByInteractable = expectedRefByInteractable,
                 errors = errors
             )
-            val enemySpawns = parseEnemySpawns(dto.enemySpawns, fileName, zoneLabel, enemyRegistry, errors)
+            val enemySpawns = parseEnemySpawns(dto.enemySpawns, fileName, zoneLabel, zoneId ?: zoneLabel, enemyRegistry, errors)
 
             if (defaultSpawn != null && walkableRects != null && walkableRects.isNotEmpty() && obstacles != null) {
                 if (CollisionSystem.isPointBlocked(defaultSpawn, PLAYER_COLLISION_RADIUS, walkableRects, obstacles)) {
@@ -356,7 +374,6 @@ object ZoneContentValidator {
                 zoneId != null &&
                 title != null &&
                 subtitle != null &&
-                virtueTheme != null &&
                 difficultyLabel != null &&
                 worldWidth != null &&
                 worldHeight != null &&
@@ -367,6 +384,7 @@ object ZoneContentValidator {
                 walkableRects != null &&
                 obstacles != null &&
                 exits != null &&
+                entrances != null &&
                 interactables != null &&
                 enemySpawns != null
             ) {
@@ -392,7 +410,15 @@ object ZoneContentValidator {
                     compassOrder = dto.compassOrder,
                     compassDescription = dto.compassDescription?.trim()?.takeIf { it.isNotEmpty() },
                     compassRegion = dto.compassRegion?.trim()?.takeIf { it.isNotEmpty() },
-                    floorVisualKey = dto.floorVisualKey?.trim()?.takeIf { it.isNotEmpty() }
+                    floorVisualKey = dto.floorVisualKey?.trim()?.takeIf { it.isNotEmpty() },
+                    dungeonId = dto.dungeonId?.trim()?.takeIf { it.isNotEmpty() },
+                    sectionId = dto.sectionId?.trim()?.takeIf { it.isNotEmpty() },
+                    checkpointId = dto.checkpointId?.trim()?.takeIf { it.isNotEmpty() },
+                    entrances = entrances,
+                    isLockedEncounter = dto.isLockedEncounter ?: false,
+                    isHometown = dto.isHometown ?: false,
+                    allowLiveCombat = dto.allowLiveCombat ?: true,
+                    isOpeningDefeatExempt = dto.isOpeningDefeatExempt ?: false
                 )
             }
         }
@@ -429,6 +455,15 @@ object ZoneContentValidator {
                         zoneId = zone.id,
                         field = "exits[$exitIndex].spawnPos",
                         message = "Exit '${exit.label}' spawnPos (${exit.spawnPos.x}, ${exit.spawnPos.y}) in target zone '${target.id}' is blocked by void or obstacle for player radius $PLAYER_COLLISION_RADIUS."
+                    )
+                }
+                val targetEntId = exit.targetEntranceId
+                if (targetEntId != null && target.entrances.isNotEmpty() && target.entrances.none { it.id == targetEntId }) {
+                    errors += ZoneValidationError(
+                        file = fileName,
+                        zoneId = zone.id,
+                        field = "exits[$exitIndex].targetEntranceId",
+                        message = "Exit '${exit.label}' references unknown targetEntranceId '$targetEntId' in zone '${target.id}'."
                     )
                 }
             }
@@ -542,6 +577,7 @@ object ZoneContentValidator {
             val targetZone = parseZoneIdString(dto.targetZone, fileName, zoneLabel, "$prefix.targetZone", errors)
             val spawnPos = parseVec2(dto.spawnPos, fileName, zoneLabel, "$prefix.spawnPos", errors)
             val accentColor = parseArgbHex(dto.accentColor, fileName, zoneLabel, "$prefix.accentColor", errors)
+            val targetEntranceId = dto.targetEntranceId?.trim()?.takeIf { it.isNotEmpty() }
             if (
                 label != null &&
                 direction != null &&
@@ -558,8 +594,65 @@ object ZoneContentValidator {
                     radius = radius,
                     targetZone = targetZone,
                     spawnPos = spawnPos,
-                    accentColorArgb = accentColor
+                    accentColorArgb = accentColor,
+                    targetEntranceId = targetEntranceId
                 )
+            } else {
+                allValid = false
+            }
+        }
+        return if (allValid) list else null
+    }
+
+    private fun parseEntrances(
+        rawList: List<RoomEntranceJsonDto?>?,
+        fileName: String,
+        zoneLabel: String,
+        walkableRects: List<RoomRect>?,
+        obstacles: List<ObstacleRect>?,
+        errors: MutableList<ZoneValidationError>
+    ): List<RoomEntrance>? {
+        if (rawList == null) return emptyList()
+        val list = ArrayList<RoomEntrance>(rawList.size)
+        val seenIds = mutableSetOf<String>()
+        var allValid = true
+        rawList.forEachIndexed { idx, dto ->
+            val prefix = "entrances[$idx]"
+            if (dto == null) {
+                errors += ZoneValidationError(fileName, zoneLabel, prefix, "Entrance entry must not be null.")
+                allValid = false
+                return@forEachIndexed
+            }
+            val rawId = dto.id?.trim()
+            val id = when {
+                rawId.isNullOrEmpty() -> {
+                    errors += ZoneValidationError(fileName, zoneLabel, "$prefix.id", "Missing or blank required field 'id'.")
+                    null
+                }
+                !seenIds.add(rawId) -> {
+                    errors += ZoneValidationError(fileName, zoneLabel, "$prefix.id", "Duplicate entrance id '$rawId' in zone '$zoneLabel'.")
+                    null
+                }
+                else -> rawId
+            }
+            val spawnPos = parseVec2(dto.spawnPos, fileName, zoneLabel, "$prefix.spawnPos", errors)
+            val facing = if (dto.facing != null) {
+                parseVec2(dto.facing, fileName, zoneLabel, "$prefix.facing", errors)
+            } else {
+                Vec2(0f, -1f)
+            }
+            if (spawnPos != null && walkableRects != null && walkableRects.isNotEmpty() && obstacles != null) {
+                if (CollisionSystem.isPointBlocked(spawnPos, PLAYER_COLLISION_RADIUS, walkableRects, obstacles)) {
+                    errors += ZoneValidationError(
+                        file = fileName,
+                        zoneId = zoneLabel,
+                        field = "$prefix.spawnPos",
+                        message = "Entrance '$id' spawnPos (${spawnPos.x}, ${spawnPos.y}) is blocked by void or obstacle for player radius $PLAYER_COLLISION_RADIUS."
+                    )
+                }
+            }
+            if (id != null && spawnPos != null && facing != null) {
+                list += RoomEntrance(id = id, spawnPos = spawnPos, facing = facing)
             } else {
                 allValid = false
             }
@@ -671,6 +764,7 @@ object ZoneContentValidator {
         rawList: List<EnemySpawnJsonDto?>?,
         fileName: String,
         zoneLabel: String,
+        zoneId: String,
         enemyRegistry: EnemyRegistry,
         errors: MutableList<ZoneValidationError>
     ): List<EnemySpawn>? {
@@ -679,6 +773,7 @@ object ZoneContentValidator {
             return null
         }
         val list = ArrayList<EnemySpawn>(rawList.size)
+        val seenPlacements = mutableSetOf<String>()
         var allValid = true
         rawList.forEachIndexed { idx, dto ->
             val prefix = "enemySpawns[$idx]"
@@ -724,9 +819,50 @@ object ZoneContentValidator {
                 }
                 else -> true
             }
+            val rawPlacementId = dto.placementId?.trim()
+            val placementIdValid = if (rawPlacementId != null) {
+                when {
+                    rawPlacementId.isEmpty() -> {
+                        errors += ZoneValidationError(
+                            file = fileName,
+                            zoneId = zoneLabel,
+                            field = "$prefix.placementId",
+                            message = "Field 'placementId' must be null or non-blank."
+                        )
+                        false
+                    }
+                    com.example.data.AdventureValidation.isForbiddenDebugId(rawPlacementId) -> {
+                        errors += ZoneValidationError(
+                            file = fileName,
+                            zoneId = zoneLabel,
+                            field = "$prefix.placementId",
+                            message = "Debug/synthetic identifier '$rawPlacementId' is not allowed in production placementId."
+                        )
+                        false
+                    }
+                    !seenPlacements.add(rawPlacementId) -> {
+                        errors += ZoneValidationError(
+                            file = fileName,
+                            zoneId = zoneLabel,
+                            field = "$prefix.placementId",
+                            message = "Duplicate placementId '$rawPlacementId' in zone '$zoneLabel'."
+                        )
+                        false
+                    }
+                    else -> true
+                }
+            } else {
+                val fallbackId = "PL_${zoneId.replace('.', '_')}_$idx"
+                seenPlacements.add(fallbackId)
+                true
+            }
             val position = parseVec2(dto.position, fileName, zoneLabel, "$prefix.position", errors)
-            if (trimmedEnemyId != null && enemyIdValid && position != null) {
-                list += EnemySpawn(enemyId = trimmedEnemyId, position = position)
+            if (trimmedEnemyId != null && enemyIdValid && placementIdValid && position != null) {
+                list += EnemySpawn(
+                    enemyId = trimmedEnemyId,
+                    position = position,
+                    placementId = rawPlacementId
+                )
             } else {
                 allValid = false
             }

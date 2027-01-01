@@ -1,6 +1,7 @@
 package com.example.game
 
 import com.example.game.combat.NeutralAbilitySpecs
+import com.example.game.environment.SizeCategory
 import kotlin.math.hypot
 
 data class Vec2(val x: Float = 0f, val y: Float = 0f) {
@@ -67,7 +68,8 @@ data class ZoneExit(
     val radius: Float = 44f,
     val targetZone: String,
     val spawnPos: Vec2,
-    val accentColorArgb: Long
+    val accentColorArgb: Long,
+    val targetEntranceId: String? = null
 )
 
 enum class InteractableType {
@@ -123,8 +125,14 @@ data class EnemyEntity(
     val isTrainingTarget: Boolean = false,
     val isTrainingEnemy: Boolean = false,
     val trainingTrackTimerSec: Float = 0f,
-    val activeAttackId: String? = null
-)
+    val activeAttackId: String? = null,
+    val placementId: String? = null,
+    val isProductionEnemy: Boolean = false,
+    val sizeCategory: SizeCategory = SizeCategory.MEDIUM
+) {
+    val isHostileCombatant: Boolean
+        get() = isTrainingEnemy || isProductionEnemy
+}
 
 enum class ProjectileVisual {
     SHARD,
@@ -156,7 +164,8 @@ data class ProjectileEntity(
     val knockbackTargetUnits: Float = 0f,
     val isEnemyTrainingProjectile: Boolean = false,
     val enemyProjectileKnockbackUnits: Float = 0f,
-    val enemyProjectileOrigin: Vec2 = Vec2.Zero
+    val enemyProjectileOrigin: Vec2 = Vec2.Zero,
+    val sourceEnemyId: Int? = null
 )
 
 enum class GroundEffectKind {

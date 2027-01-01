@@ -262,7 +262,11 @@ object EnemyContentValidator {
             val attackRange = requirePositiveFloat(dto.attackRange, fileName, enemyLabel, "attackRange", errors)
             val windUpSec = requirePositiveFloat(dto.windUpSec, fileName, enemyLabel, "windUpSec", errors)
             val cooldownSec = requirePositiveFloat(dto.cooldownSec, fileName, enemyLabel, "cooldownSec", errors)
-            val shardReward = requireNonNegativeInt(dto.shardReward, fileName, enemyLabel, "shardReward", errors)
+            val shardReward = if (dto.shardReward == null) {
+                0
+            } else {
+                requireNonNegativeInt(dto.shardReward, fileName, enemyLabel, "shardReward", errors)
+            }
 
             val isMiniBoss = dto.isMiniBoss ?: false
             val isBoss = dto.isBoss ?: false

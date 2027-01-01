@@ -27,10 +27,14 @@ import com.example.game.TrainingEncounter
 import com.example.game.Vec2
 import com.example.game.ZoneDefinition
 import com.example.game.ZoneRegistry
+import com.example.game.adventure.AdventureRoomResolution
 import com.example.game.adventure.AdventureSafetyContext
 import com.example.game.adventure.AdventureSessionController
 import com.example.game.adventure.AdventureSessionEventResult
 import com.example.game.adventure.AdventureSessionUiState
+import com.example.game.adventure.DefeatEncounterKind
+import com.example.game.adventure.ProductionAdventureRoomResolver
+import com.example.game.adventure.ProductionEncounterRuntime
 import com.example.game.combat.CombatKeyGesture
 import com.example.game.combat.TrainingAbilityPreset
 import com.example.game.equipment.DebugEquipmentCatalog
@@ -94,7 +98,10 @@ class GameViewModel(
     val adventureController: AdventureSessionController = AdventureSessionController(
         repository = adventureRepository,
         scope = viewModelScope,
-        roomLabelResolver = OpeningAdventureRoom::roomLabel
+        roomLabelResolver = { roomId ->
+            zoneRegistry.findById(roomId)?.let { "${it.title} (${it.id})" }
+                ?: OpeningAdventureRoom.roomLabel(roomId)
+        }
     )
 
     val adventureUiState: StateFlow<AdventureSessionUiState> = adventureController.uiState
@@ -103,6 +110,9 @@ class GameViewModel(
     private var trainingEngine: GameEngine? = null
     private var statusDismissJob: Job? = null
     private var simulationJob: Job? = null
+    private var transitionSaveJob: Job? = null
+    private var pendingDefeatRecoveryEventKey: String? = null
+    private var visitSequence: Long = 1L
 
     @Volatile
     private var isGameplayForegrounded: Boolean = true
@@ -192,7 +202,28 @@ class GameViewModel(
 
     fun continueAdventure() {
         viewModelScope.launch {
-            val plan = adventureController.continueAdventure() ?: return@launch
+            val loaded = adventureController.loadOrRefresh()
+            val candidateRecord = (loaded as? com.example.data.AdventureLoadState.Loaded)?.record
+                ?: return@launch
+            val resolution = ProductionAdventureRoomResolver.resolve(
+                zoneRegistry = zoneRegistry,
+                roomId = candidateRecord.resumeState.roomId,
+                entranceId = candidateRecord.resumeState.entranceId
+            )
+            val resolvedZone = when (resolution) {
+                is AdventureRoomResolution.Resolved -> resolution.zone
+                is AdventureRoomResolution.Unavailable -> {
+                    postStatusMessage(resolution.reason)
+                    return@launch
+                }
+                is AdventureRoomResolution.InvalidEntrance -> {
+                    postStatusMessage(resolution.reason)
+                    return@launch
+                }
+            }
+            val plan = adventureController.continueAdventure(
+                isRoomHometown = resolvedZone.isHometown
+            ) ?: return@launch
             enterAdventureFromRecord(plan.permanentState, plan.resumeState)
         }
     }
@@ -200,22 +231,32 @@ class GameViewModel(
     private fun enterAdventureFromRecord(
         permanentState: AdventurePermanentState,
         resumeState: AdventureResumeState
-    ) {
-        trainingEngine = null
+    ): Boolean {
         val freshEngine = GameEngine(
             heroName = permanentState.heroName,
             zoneRegistry = zoneRegistry,
             initialDebugTrainingRoomEnabled = false
         ).apply {
             setKitingAutoAim(_userSettings.value.kitingAutoAim)
-            enterAdventureRoom(permanentState, resumeState)
         }
+        val resolution = freshEngine.enterAdventureRoom(permanentState, resumeState)
+        if (resolution !is AdventureRoomResolution.Resolved) {
+            val message = when (resolution) {
+                is AdventureRoomResolution.Unavailable -> resolution.reason
+                is AdventureRoomResolution.InvalidEntrance -> resolution.reason
+            }
+            postStatusMessage(message)
+            return false
+        }
+        trainingEngine = null
         engine = freshEngine
         _activeModal.value = null
         _appScreenMode.value = AppScreenMode.ADVENTURE
         resetSimulationTimingBaseline = true
-        _worldFrame.value = freshEngine.snapshot()
-        updateAdventureSafetySnapshot(freshEngine)
+        val initialFrame = freshEngine.snapshot()
+        _worldFrame.value = initialFrame
+        updateAdventureSafetySnapshot(initialFrame)
+        return true
     }
 
     fun saveAdventureManually() {
@@ -232,8 +273,17 @@ class GameViewModel(
     fun retryAdventureSave() {
         viewModelScope.launch {
             val result = adventureController.retryFailedSave()
-            if (result is AdventureSessionEventResult.Failed) {
-                postStatusMessage(result.reason)
+            when (result) {
+                is AdventureSessionEventResult.Saved -> {
+                    if (pendingDefeatRecoveryEventKey != null) {
+                        pendingDefeatRecoveryEventKey = null
+                        enterAdventureFromRecord(result.record.permanentState, result.record.resumeState)
+                    } else {
+                        engine?.completeAdventureTransition(result.record.resumeState)
+                    }
+                }
+                is AdventureSessionEventResult.Failed -> postStatusMessage(result.reason)
+                else -> Unit
             }
         }
     }
@@ -272,6 +322,9 @@ class GameViewModel(
     }
 
     private fun finalizeReturnToTitleFromAdventure() {
+        transitionSaveJob?.cancel()
+        transitionSaveJob = null
+        pendingDefeatRecoveryEventKey = null
         engine?.setMoveInput(Vec2.Zero)
         engine = null
         _activeModal.value = null
@@ -309,20 +362,106 @@ class GameViewModel(
         resetSimulationTimingBaseline = true
     }
 
-    private fun updateAdventureSafetySnapshot(active: GameEngine) {
-        val frame = active.snapshot()
+    private fun updateAdventureSafetySnapshot(frame: GameWorldFrame) {
         adventureController.updateSafetyContext(
             AdventureSafetyContext(
                 enemies = frame.enemies,
                 allowTrainingDummyException = false,
-                isEncounterWaveLocked = false,
+                isEncounterWaveLocked = frame.isEncounterWaveLocked,
                 isAttackCommitted = frame.pendingLiveCastElement != null,
-                isDisplacementUnresolved = frame.isPlayerKnockedBack || frame.playerStaggerRemainingSec > 0f,
-                isEncounterLocked = false,
+                isDisplacementUnresolved = frame.isPlayerKnockedBack ||
+                    frame.playerStaggerRemainingSec > 0f ||
+                    frame.pendingWallRecoverySec > 0f,
+                isEncounterLocked = frame.isEncounterLocked,
                 isDefeated = frame.trainingPlayerHp <= 0,
-                isDefeatPending = frame.trainingDefeatResetSec > 0f
+                isDefeatPending = frame.isDefeatPending
             )
         )
+    }
+
+    private fun handleAdventureZoneChanged(event: EngineEvent.ZoneChanged) {
+        if (transitionSaveJob?.isActive == true) return
+        val active = engine ?: return
+        val currentResume = adventureController.uiState.value.workingResumeState
+            ?: adventureController.uiState.value.currentRecord?.resumeState
+        val nextZone = zoneRegistry.findById(event.newZone)
+        val visitId = if (nextZone != null) {
+            ProductionAdventureRoomResolver.visitIdForTransition(
+                currentResume = currentResume,
+                nextZone = nextZone,
+                transitionSequence = ++visitSequence
+            )
+        } else {
+            currentResume?.visitId ?: "VIS_${event.newZone.replace('.', '_')}_${++visitSequence}"
+        }
+        transitionSaveJob = viewModelScope.launch {
+            val result = adventureController.enterRoom(
+                dungeonId = event.dungeonId,
+                sectionId = event.sectionId,
+                roomId = event.newZone,
+                entranceId = event.entranceId,
+                visitId = visitId,
+                checkpointId = event.checkpointId,
+                isLockedEncounter = event.isLockedEncounter,
+                isRoomHometown = event.isHometown
+            )
+            when (result) {
+                is AdventureSessionEventResult.Saved -> {
+                    active.completeAdventureTransition(result.record.resumeState)
+                }
+                is AdventureSessionEventResult.Failed -> {
+                    postStatusMessage(result.reason)
+                    active.clearAdventureTransitionInFlight()
+                }
+                is AdventureSessionEventResult.Rejected -> {
+                    postStatusMessage(result.reason)
+                    active.clearAdventureTransitionInFlight()
+                }
+                else -> {
+                    active.clearAdventureTransitionInFlight()
+                }
+            }
+        }
+    }
+
+    private fun handleProductionPlayerDefeated(event: EngineEvent.ProductionPlayerDefeated) {
+        if (pendingDefeatRecoveryEventKey == event.defeatEventKey) return
+        pendingDefeatRecoveryEventKey = event.defeatEventKey
+        val activeSection = zoneRegistry.findById(event.roomId)?.sectionId
+        val sectionOrdinaryPlacements = zoneRegistry.allZones
+            .filter { activeSection == null || it.id == event.roomId || it.sectionId == activeSection }
+            .flatMap { zone ->
+                zone.enemySpawns.mapIndexed { idx, spawn -> spawn.resolvedPlacementId(zone.id, idx) }
+            }
+            .toSet()
+        val encounterKind = if (event.isOpeningDefeatExempt) {
+            DefeatEncounterKind.OPENING_EXEMPT
+        } else {
+            DefeatEncounterKind.STANDARD
+        }
+        viewModelScope.launch {
+            val result = adventureController.resolveDefeat(
+                eventKey = event.defeatEventKey,
+                encounterKind = encounterKind,
+                currentSectionOrdinaryPlacementIds = sectionOrdinaryPlacements
+            )
+            when (result) {
+                is AdventureSessionEventResult.Saved -> {
+                    pendingDefeatRecoveryEventKey = null
+                    enterAdventureFromRecord(result.record.permanentState, result.record.resumeState)
+                }
+                is AdventureSessionEventResult.DuplicateIgnored -> {
+                    pendingDefeatRecoveryEventKey = null
+                }
+                is AdventureSessionEventResult.Failed -> {
+                    postStatusMessage(result.reason)
+                }
+                is AdventureSessionEventResult.Rejected -> {
+                    postStatusMessage(result.reason)
+                }
+                else -> Unit
+            }
+        }
     }
 
     private fun startSimulationLoop() {
@@ -365,21 +504,59 @@ class GameViewModel(
                     hasActiveIntervalBaseline = true
                     if (currentMode == AppScreenMode.ADVENTURE) {
                         adventureController.tickPlaytime((dt * 1000f).toLong().coerceAtLeast(1L))
-                        val workingHp = adventureController.uiState.value.workingPermanentState?.actualHp
-                        if (workingHp != null && workingHp != snap.trainingPlayerHp.toLong()) {
-                            adventureController.mutateWorkingPermanentState {
-                                it.copy(actualHp = snap.trainingPlayerHp.toLong())
-                            }
-                        }
-                        updateAdventureSafetySnapshot(activeEng)
+                        var handledDefeatReward = false
                         events.forEach { event ->
                             when (event) {
                                 is EngineEvent.SoundTriggered -> soundPlayer?.play(event.sound)
                                 is EngineEvent.PlayerDamaged -> hapticPlayer?.trigger(HapticEffect.PLAYER_DAMAGE)
                                 is EngineEvent.BossDoorLocked -> hapticPlayer?.trigger(HapticEffect.BOSS_DOOR_LOCKED)
+                                is EngineEvent.ProductionEnemyDefeated -> {
+                                    handledDefeatReward = true
+                                    adventureController.recordOrdinaryVisitDefeat(event.placementId) { perm ->
+                                        ProductionEncounterRuntime.applyRewardToPermanentState(
+                                            permanentState = perm,
+                                            characterXpUnits = event.characterXpUnits,
+                                            elementXpUnitsByElement = event.elementXpUnitsByElement,
+                                            trainingStat = event.trainingStat,
+                                            trainingPoints = event.trainingPoints,
+                                            actualHpAfter = event.actualHpAfter.toLong()
+                                        )
+                                    }
+                                }
+                                is EngineEvent.ZoneChanged -> handleAdventureZoneChanged(event)
+                                is EngineEvent.ProductionPlayerDefeated -> handleProductionPlayerDefeated(event)
+                                is EngineEvent.BreakableDestroyed -> {
+                                    event.revealedRewardId?.let { rid ->
+                                        adventureController.recordRewardRevealed(rid)
+                                    }
+                                }
+                                is EngineEvent.PuzzleCompleted -> {
+                                    adventureController.recordPuzzleCompleted(
+                                        puzzleId = event.puzzleId,
+                                        revealedRewardId = event.revealedRewardId
+                                    )
+                                }
+                                is EngineEvent.RewardCollected -> {
+                                    adventureController.recordRewardCollected(
+                                        rewardId = event.rewardId,
+                                        collectedAes = event.collectedAes,
+                                        remainingAes = event.remainingAes,
+                                        fullyCollected = event.lifecycle ==
+                                            com.example.game.environment.RewardLifecycleState.COLLECTED
+                                    )
+                                }
                                 else -> Unit
                             }
                         }
+                        if (!handledDefeatReward) {
+                            val workingHp = adventureController.uiState.value.workingPermanentState?.actualHp
+                            if (workingHp != null && workingHp != snap.trainingPlayerHp.toLong()) {
+                                adventureController.mutateWorkingPermanentState {
+                                    it.copy(actualHp = snap.trainingPlayerHp.toLong())
+                                }
+                            }
+                        }
+                        updateAdventureSafetySnapshot(snap)
                     } else if (currentMode == AppScreenMode.TRAINING) {
                         events.forEach { event ->
                             when (event) {
@@ -488,6 +665,13 @@ class GameViewModel(
             _worldFrame.value = target.snapshot()
         }
         dismissModal()
+    }
+
+    fun setEnvironmentalPracticeIncludeHostile(enabled: Boolean) {
+        val target = trainingEngine ?: return
+        if (target.setEnvironmentalPracticeIncludeHostile(enabled)) {
+            _worldFrame.value = target.snapshot()
+        }
     }
 
     fun selectTrainingCharacterLevel(level: Int) {

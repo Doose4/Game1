@@ -43,6 +43,7 @@ import com.example.game.GroundEffectEntity
 import com.example.game.GroundEffectKind
 import com.example.game.InteractableNode
 import com.example.game.InteractableType
+import com.example.ui.rendering.EnvironmentRenderer
 import com.example.game.ObstacleKind
 import com.example.game.ObstacleRect
 import com.example.game.ProjectileEntity
@@ -539,6 +540,13 @@ fun WorldCanvas(
                 )
             }
 
+            // 4b. Environmental terrain regions (water, bridges, restricted) and pressure plates
+            if (frame.zone.environment.terrainRegions.isNotEmpty() || frame.pressurePlates.isNotEmpty()) {
+                with(EnvironmentRenderer) {
+                    drawEnvironmentFloor(frame = frame, viewport = viewport)
+                }
+            }
+
             // 5. Ground Effects & Telegraphs (exact circular hitboxes projected cleanly onto 60° plane)
             for (eff in frame.groundEffects) {
                 if (!isGroundEffectVisible(eff, viewport)) continue
@@ -605,6 +613,37 @@ fun WorldCanvas(
                         entityPath = scratchEntityPath,
                         diamondPath = scratchDiamondPath
                     )
+                }
+            }
+
+            // Upright environmental props: movable boulders, breakables, and revealed sparkling rewards
+            if (frame.boulders.isNotEmpty() || frame.breakables.isNotEmpty() || frame.rewards.isNotEmpty()) {
+                for (boulder in frame.boulders) {
+                    if (!EnvironmentRenderer.isBoulderVisible(boulder, viewport, OBLIQUE_Y_SCALE)) continue
+                    val anchor = Offset(boulder.position.x, boulder.position.y * OBLIQUE_Y_SCALE)
+                    depthSprites += DepthSprite(anchor.y) {
+                        with(EnvironmentRenderer) {
+                            drawMovableBoulderOblique(boulder, anchor, scratchEntityPath)
+                        }
+                    }
+                }
+                for (breakable in frame.breakables) {
+                    if (!EnvironmentRenderer.isBreakableVisible(breakable, viewport, OBLIQUE_Y_SCALE)) continue
+                    val anchor = Offset(breakable.position.x, breakable.position.y * OBLIQUE_Y_SCALE)
+                    depthSprites += DepthSprite(anchor.y) {
+                        with(EnvironmentRenderer) {
+                            drawBreakableOblique(breakable, anchor)
+                        }
+                    }
+                }
+                for (reward in frame.rewards) {
+                    if (!EnvironmentRenderer.isRewardVisible(reward, viewport, OBLIQUE_Y_SCALE)) continue
+                    val anchor = Offset(reward.position.x, reward.position.y * OBLIQUE_Y_SCALE)
+                    depthSprites += DepthSprite(anchor.y) {
+                        with(EnvironmentRenderer) {
+                            drawRewardSparkleOblique(reward, anchor, frame.simulationElapsedSec, scratchDiamondPath)
+                        }
+                    }
                 }
             }
 

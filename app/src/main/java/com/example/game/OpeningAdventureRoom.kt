@@ -47,7 +47,19 @@ object OpeningAdventureRoom {
         enemySpawns = emptyList(),
         compassOrder = null,
         compassDescription = null,
-        compassRegion = null
+        compassRegion = null,
+        dungeonId = DUNGEON_ID,
+        sectionId = SECTION_ID,
+        checkpointId = CHECKPOINT_ID,
+        entrances = listOf(
+            RoomEntrance(
+                id = ENTRANCE_ID,
+                spawnPos = DEFAULT_SPAWN,
+                facing = INITIAL_FACING
+            )
+        ),
+        allowLiveCombat = true,
+        isOpeningDefeatExempt = true
     )
 
     fun defaultStartingResume(visitId: String = INITIAL_VISIT_ID): AdventureResumeState =
