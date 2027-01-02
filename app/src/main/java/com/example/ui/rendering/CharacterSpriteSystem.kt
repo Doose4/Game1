@@ -150,7 +150,9 @@ data class CharacterSpriteSheetSpec(
         animState: CharacterAnimState,
         elapsedSec: Float,
         actualSheetWidthPx: Int = frameWidthPx * sheetColumns,
-        actualSheetHeightPx: Int = frameHeightPx * sheetRows
+        actualSheetHeightPx: Int = frameHeightPx * sheetRows,
+        overrideDisplayWidth: Float? = null,
+        overrideDisplayHeight: Float? = null
     ): ResolvedCharacterFrame? {
         if (actualSheetWidthPx <= 0 || actualSheetHeightPx <= 0) return null
         if (actualSheetWidthPx % sheetColumns != 0 || actualSheetHeightPx % sheetRows != 0) {
@@ -183,11 +185,13 @@ data class CharacterSpriteSheetSpec(
         val col = clipFor(animState).columnAt(elapsedSec)
         if (col !in 0 until sheetColumns) return null
 
+        val targetW = overrideDisplayWidth ?: displayWorldWidth
+        val targetH = overrideDisplayHeight ?: displayWorldHeight
         val scale = when {
-            displayWorldWidth > 0f && displayWorldHeight > 0f ->
-                minOf(displayWorldWidth / cellW.toFloat(), displayWorldHeight / cellH.toFloat())
-            displayWorldHeight > 0f -> displayWorldHeight / cellH.toFloat()
-            else -> displayWorldWidth / cellW.toFloat()
+            targetW > 0f && targetH > 0f ->
+                minOf(targetW / cellW.toFloat(), targetH / cellH.toFloat())
+            targetH > 0f -> targetH / cellH.toFloat()
+            else -> targetW / cellW.toFloat()
         }
 
         val anchorScaleX = cellW.toFloat() / frameWidthPx.toFloat()
@@ -333,10 +337,11 @@ object CharacterAssetRegistry {
         zoneId: String,
         presentationMode: CharacterPresentationMode,
         isDebugBuild: Boolean = BuildConfig.DEBUG,
-        enabled: Boolean = true
+        enabled: Boolean = true,
+        allowOutsideTraining: Boolean = false
     ): CharacterLayerSet? {
         if (!isDebugBuild || !enabled) return null
-        if (zoneId != DebugTrainingRoom.ZONE_ID) return null
+        if (!allowOutsideTraining && zoneId != DebugTrainingRoom.ZONE_ID) return null
         if (presentationMode != CharacterPresentationMode.SPRITE) return null
         return TRAVELER_LAYER_SET
     }

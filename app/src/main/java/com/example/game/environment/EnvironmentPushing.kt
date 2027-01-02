@@ -11,11 +11,12 @@ import kotlin.math.cos
 
 /**
  * Focused helper owning terrain movement permissions, solid prop checks, cardinal push
- * snapping with joystick forgiveness, sustained contact delay (0.15s default), non-penetrating
- * sliding, and cooldown-gated blocked-push feedback.
+ * snapping with joystick forgiveness, sustained contact delay (0.15s default), analog
+ * magnitude scaling with smooth 0.15s acceleration ramp, non-penetrating sliding, and
+ * cooldown-gated blocked-push feedback.
  *
- * Walking pushes move boulders continuously at [EnvironmentConfig.pushSpeedFactor] (50%) and
- * never inflict impact damage.
+ * Walking pushes move boulders continuously up to [EnvironmentConfig.pushSpeedFactor] (35%)
+ * and never inflict impact damage.
  */
 internal class EnvironmentPushing(
     private val config: EnvironmentConfig
@@ -24,13 +25,15 @@ internal class EnvironmentPushing(
         cos(Math.toRadians(config.cardinalForgivenessAngleDeg.toDouble())).toFloat()
     private val blockedPushCooldownByBoulder: MutableMap<String, Float> = HashMap()
 
-    // Authoritative single-source state for sustained contact pushing.
+    // Authoritative single-source state for sustained contact pushing and acceleration ramp.
     private var contactBoulderId: String? = null
     private var contactPushDir: Vec2 = Vec2.Zero
     private var contactElapsedSec: Float = 0f
     private var pushEngaged: Boolean = false
+    private var pushAccelElapsedSec: Float = 0f
 
     val activeContactSec: Float get() = contactElapsedSec
+    val activePushAccelSec: Float get() = pushAccelElapsedSec
     val isPushEngaged: Boolean get() = pushEngaged
 
     fun reset() {
@@ -43,6 +46,7 @@ internal class EnvironmentPushing(
         contactPushDir = Vec2.Zero
         contactElapsedSec = 0f
         pushEngaged = false
+        pushAccelElapsedSec = 0f
     }
 
     fun tickCooldowns(dt: Float) {
@@ -64,21 +68,30 @@ internal class EnvironmentPushing(
         isBoulder: Boolean = false
     ): Boolean {
         if (terrainRegions.isEmpty()) return true
-        val samples = arrayOf(
-            pos,
-            Vec2(pos.x - radius, pos.y),
-            Vec2(pos.x + radius, pos.y),
-            Vec2(pos.x, pos.y - radius),
-            Vec2(pos.x, pos.y + radius)
-        )
-        for (region in terrainRegions) {
-            val overlaps = samples.any { pt -> region.rect.contains(pt, margin = 0f) } ||
-                circleOverlapsRect(pos, radius, region.rect)
-            if (!overlaps) continue
+        val px = pos.x
+        val py = pos.y
+        val leftX = px - radius
+        val rightX = px + radius
+        val topY = py - radius
+        val bottomY = py + radius
+        for (i in terrainRegions.indices) {
+            val region = terrainRegions[i]
             val perm = region.permission
-            if (isPlayer && !perm.allowPlayer) return false
-            if (isEnemy && !perm.allowEnemy) return false
-            if (isBoulder && !perm.allowBoulder) return false
+            val blocksQueriedMover = (isPlayer && !perm.allowPlayer) ||
+                (isEnemy && !perm.allowEnemy) ||
+                (isBoulder && !perm.allowBoulder)
+            if (!blocksQueriedMover) continue
+            val r = region.rect
+            val rxMax = r.x + r.width
+            val ryMax = r.y + r.height
+            val overlaps =
+                (px >= r.x && px <= rxMax && py >= r.y && py <= ryMax) ||
+                    (leftX >= r.x && leftX <= rxMax && py >= r.y && py <= ryMax) ||
+                    (rightX >= r.x && rightX <= rxMax && py >= r.y && py <= ryMax) ||
+                    (px >= r.x && px <= rxMax && topY >= r.y && topY <= ryMax) ||
+                    (px >= r.x && px <= rxMax && bottomY >= r.y && bottomY <= ryMax) ||
+                    circleOverlapsRect(px, py, radius, r)
+            if (overlaps) return false
         }
         return true
     }
@@ -127,7 +140,8 @@ internal class EnvironmentPushing(
         boulders: MutableList<MovableBoulderState>,
         breakables: List<BreakableObjectState>,
         enemies: List<EnemyEntity>,
-        events: MutableList<EngineEvent>
+        events: MutableList<EngineEvent>,
+        onBoulderMoved: ((String) -> Unit)? = null
     ): Vec2 {
         val fullDelta = moveInput * (baseSpeed * dt)
         val pushDir = snapCardinalPushDirection(moveInput)
@@ -154,7 +168,7 @@ internal class EnvironmentPushing(
         }
 
         val boulder = boulders[contactedIdx]
-        if (boulder.activeLaunch != null) {
+        if (boulder.isSettled || boulder.activeLaunch != null) {
             clearContact()
             return resolveSolidMove(
                 playerPos, playerRadius, fullDelta, walkableRects, obstacles,
@@ -189,16 +203,18 @@ internal class EnvironmentPushing(
         }
 
         // Enforce sustained contact delay before pushing starts; never repeat while pushing continues.
-        if (contactBoulderId == boulder.id &&
+        val sameContact = contactBoulderId == boulder.id &&
             contactPushDir.x == pushDir.x &&
             contactPushDir.y == pushDir.y
-        ) {
+        val wasEngaged = sameContact && pushEngaged
+        if (sameContact) {
             contactElapsedSec += dt
         } else {
             contactBoulderId = boulder.id
             contactPushDir = pushDir
             contactElapsedSec = dt
             pushEngaged = false
+            pushAccelElapsedSec = 0f
         }
         if (!pushEngaged && contactElapsedSec + 1e-5f < config.pushContactDelaySec) {
             return resolveNonPenetratingSlide(
@@ -208,7 +224,24 @@ internal class EnvironmentPushing(
         }
         pushEngaged = true
 
-        val pushStepDist = baseSpeed * config.pushSpeedFactor * dt
+        // Integrate linear ramp analytically over [t0, t1] so push distance is frame-rate independent.
+        val rampDt = if (wasEngaged) {
+            dt
+        } else {
+            (contactElapsedSec - config.pushContactDelaySec).coerceIn(0f, dt)
+        }
+        val accelDuration = config.pushAccelDurationSec.coerceAtLeast(0f)
+        val t0 = pushAccelElapsedSec
+        val t1 = t0 + rampDt
+        val effectiveRampTime = if (accelDuration <= 0f) {
+            rampDt
+        } else {
+            rampIntegral(t1, accelDuration) - rampIntegral(t0, accelDuration)
+        }
+        pushAccelElapsedSec = t1
+
+        val analogMag = moveInput.length().coerceIn(0f, 1f)
+        val pushStepDist = baseSpeed * config.pushSpeedFactor * analogMag * effectiveRampTime
         val pushDelta = pushDir * pushStepDist
         val nextBoulderPos = boulder.position + pushDelta
 
@@ -234,10 +267,24 @@ internal class EnvironmentPushing(
             )
         }
 
+        if (pushStepDist <= 0f) {
+            return resolveNonPenetratingSlide(
+                playerPos, playerRadius, pushDir, fullDelta, walkableRects, obstacles,
+                terrainRegions, boulders, breakables
+            )
+        }
+
         boulders[contactedIdx] = boulder.copy(position = nextBoulderPos)
+        onBoulderMoved?.invoke(boulder.id)
         val dist = nextPlayerPos.distanceTo(nextBoulderPos)
         val minDist = playerRadius + boulder.collisionRadius
         return if (dist < minDist) nextBoulderPos - pushDir * minDist else nextPlayerPos
+    }
+
+    private fun rampIntegral(t: Float, durationSec: Float): Float = when {
+        t <= 0f -> 0f
+        t <= durationSec -> (t * t) / (2f * durationSec)
+        else -> (durationSec * 0.5f) + (t - durationSec)
     }
 
     fun moveEnemy(
@@ -383,13 +430,17 @@ internal class EnvironmentPushing(
             shakeIntensity = config.blockedPushShakeIntensity,
             playSound = true
         )
+        events += EngineEvent.EnvironmentalAudioTriggered(
+            kind = EnvironmentalAudioKind.BOULDER_BLOCKED,
+            objectId = boulder.id
+        )
     }
 
-    private fun circleOverlapsRect(center: Vec2, radius: Float, rect: RoomRect): Boolean {
-        val closestX = center.x.coerceIn(rect.x, rect.x + rect.width)
-        val closestY = center.y.coerceIn(rect.y, rect.y + rect.height)
-        val dx = center.x - closestX
-        val dy = center.y - closestY
+    private fun circleOverlapsRect(cx: Float, cy: Float, radius: Float, rect: RoomRect): Boolean {
+        val closestX = cx.coerceIn(rect.x, rect.x + rect.width)
+        val closestY = cy.coerceIn(rect.y, rect.y + rect.height)
+        val dx = cx - closestX
+        val dy = cy - closestY
         return dx * dx + dy * dy < radius * radius
     }
 }

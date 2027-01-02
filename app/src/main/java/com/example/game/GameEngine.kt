@@ -43,8 +43,11 @@ import com.example.game.equipment.EquipmentSlot
 import com.example.game.equipment.LiveBaseAbilitySpecs
 import com.example.game.equipment.ResolvedAbilitySpec
 import com.example.game.environment.ActiveEnvironmentSnapshot
+import com.example.game.environment.ContextualInteractTarget
+import com.example.game.environment.ContextualInteractionResolver
 import com.example.game.environment.EnvironmentConfig
 import com.example.game.environment.EnvironmentSystem
+import com.example.game.environment.PhaseAvailability
 import com.example.game.environment.SizeCategory
 import com.example.game.movement.CollisionSystem
 import com.example.game.progression.CharacterStatsCalculator
@@ -77,7 +80,8 @@ class GameEngine @JvmOverloads constructor(
     neutralDamageRandomSource: DamageRandomSource? = null,
     private val productionEnemyResolver: ProductionEnemyProfileResolver = DefaultProductionEnemyProfileResolver,
     private val environmentConfig: EnvironmentConfig = EnvironmentConfig.DEFAULT,
-    var playerSizeCategory: SizeCategory = SizeCategory.MEDIUM
+    var playerSizeCategory: SizeCategory = SizeCategory.MEDIUM,
+    private val defeatEventIdGenerator: () -> String = { java.util.UUID.randomUUID().toString().replace("-", "").take(16) }
 ) {
     private var sessionMode: EngineSessionMode = if (initialDebugTrainingRoomEnabled) {
         EngineSessionMode.TRAINING
@@ -91,13 +95,53 @@ class GameEngine @JvmOverloads constructor(
     private var adventureVisitDefeatedPlacements: MutableSet<String> = mutableSetOf()
     private val productionEncounterRuntime = ProductionEncounterRuntime(productionEnemyResolver)
     private val environmentSystem = EnvironmentSystem(environmentConfig)
+    private val contextualInteractionResolver = ContextualInteractionResolver()
     private var adventureTransitionInFlight: Boolean = false
     private var pendingProductionDefeatEventKey: String? = null
-    private var productionDefeatSeq: Long = 0L
     private var adventurePermanentStats: PermanentCharacterStats? = null
     private var adventureNeutralLevel: Int = NeutralAbilitySpecs.BASELINE_ELEMENT_LEVEL
     private var adventureDefenseTrainingRanks: Long = 0L
     private var adventureCharacterXpProgress: Float = 0f
+    private var adventureCharacterLevel: Int = 0
+    private var explicitWorldPhases: Set<String>? = null
+    private var activeObstacles: List<ObstacleRect> = emptyList()
+
+    fun currentRoomId(): String = zone.id
+
+    fun setWorldPhases(phases: Set<String>?) {
+        explicitWorldPhases = phases?.toSet()
+        val effective = currentEffectiveWorldPhases()
+        environmentSystem.setActivePhases(effective, queuedEvents)
+        rebuildActiveObstacles(effective, ensurePlayerUnstuck = true)
+    }
+
+    private fun currentEffectiveWorldPhases(): Set<String> =
+        explicitWorldPhases ?: activeAdventurePermanent?.progressionIds ?: emptySet()
+
+    private fun rebuildActiveObstacles(
+        phases: Set<String> = currentEffectiveWorldPhases(),
+        ensurePlayerUnstuck: Boolean = false
+    ) {
+        activeObstacles = if (zone.obstacles.isEmpty()) {
+            emptyList()
+        } else {
+            zone.obstacles.filter { PhaseAvailability.isActive(it.phaseCondition, phases) }
+        }
+        if (ensurePlayerUnstuck) {
+            playerPos = CollisionSystem.findNearestUnblockedPosition(
+                pos = playerPos,
+                radius = 18f,
+                walkableRects = zone.walkableRects,
+                obstacles = activeObstacles
+            )
+        }
+    }
+
+    fun stopEnvironmentalAudio(): List<EngineEvent> {
+        val stopEvents = mutableListOf<EngineEvent>()
+        environmentSystem.stopAllBoulderMovementAudio(stopEvents)
+        return stopEvents
+    }
 
     private var zone: ZoneDefinition = if (initialDebugTrainingRoomEnabled) {
         DebugTrainingRoom.createDefinition()
@@ -276,7 +320,7 @@ class GameEngine @JvmOverloads constructor(
                 fromEnemy = true,
                 sourceEntityKey = "ENEMY_${enemy.id}",
                 sourceEnemyId = enemy.id,
-                obstacles = zone.obstacles,
+                obstacles = activeObstacles,
                 events = events
             )
         }
@@ -341,6 +385,8 @@ class GameEngine @JvmOverloads constructor(
                 events = events
             )
         }
+
+        override fun isPlayerAlive(): Boolean = trainingPlayerHp > 0
     }
 
     init {
@@ -479,12 +525,17 @@ class GameEngine @JvmOverloads constructor(
             ?.let { ExperienceCurve.levelForXpUnits(it.xpUnits) }
             ?: NeutralAbilitySpecs.BASELINE_ELEMENT_LEVEL
         adventureDefenseTrainingRanks = trainingRanks.defenseRanks
+        adventureCharacterLevel = charLevel
         adventureCharacterXpProgress = permanentState.characterTrack().progressRatio.toFloat().coerceIn(0f, 1f)
         liveCombatLoadout = permanentState.combatLoadout
         equipmentLoadout = permanentState.equipmentLoadout
         val maxHp = stats.maxHpWhole.toInt().coerceAtLeast(1)
         trainingPlayerMaxHp = maxHp
         playerMaxHp = maxHp
+        if (explicitWorldPhases == null) {
+            environmentSystem.setActivePhases(permanentState.progressionIds, queuedEvents)
+            rebuildActiveObstacles(permanentState.progressionIds, ensurePlayerUnstuck = true)
+        }
     }
 
     fun completeAdventureTransition(targetResume: AdventureResumeState) {
@@ -515,6 +566,7 @@ class GameEngine @JvmOverloads constructor(
         adventureNeutralLevel = NeutralAbilitySpecs.BASELINE_ELEMENT_LEVEL
         adventureDefenseTrainingRanks = 0L
         adventureCharacterXpProgress = 0f
+        adventureCharacterLevel = 0
         debugTrainingRoomEnabled = true
         val trainingZone = DebugTrainingRoom.createDefinition()
         loadZoneInternal(
@@ -982,7 +1034,7 @@ class GameEngine @JvmOverloads constructor(
                         circleRadius = enemy.radius
                     )
                     if (!inRect) continue
-                    if (CollisionSystem.segmentIntersectsObstacle(playerPos, enemy.position, zone.obstacles)) {
+                    if (CollisionSystem.segmentIntersectsObstacle(playerPos, enemy.position, activeObstacles)) {
                         continue
                     }
                     hitIds += enemy.id
@@ -1013,7 +1065,7 @@ class GameEngine @JvmOverloads constructor(
                     sourceElement = ElementType.EARTH,
                     fromEnemy = false,
                     sourceEntityKey = EnvironmentSystem.PLAYER_CREATURE_KEY,
-                    obstacles = zone.obstacles,
+                    obstacles = activeObstacles,
                     events = events
                 )
                 flushPendingTrainingClear()
@@ -1113,7 +1165,7 @@ class GameEngine @JvmOverloads constructor(
                 circleRadius = enemy.radius
             )
             if (!inRect) continue
-            if (CollisionSystem.segmentIntersectsObstacle(playerPos, enemy.position, zone.obstacles)) {
+            if (CollisionSystem.segmentIntersectsObstacle(playerPos, enemy.position, activeObstacles)) {
                 continue
             }
             hitIds += enemy.id
@@ -1144,7 +1196,7 @@ class GameEngine @JvmOverloads constructor(
             sourceElement = ElementType.NEUTRAL,
             fromEnemy = false,
             sourceEntityKey = EnvironmentSystem.PLAYER_CREATURE_KEY,
-            obstacles = zone.obstacles,
+            obstacles = activeObstacles,
             events = queuedEvents
         )
         flushPendingTrainingClear()
@@ -1297,7 +1349,13 @@ class GameEngine @JvmOverloads constructor(
                     DebugTrainingRoom.createEnvironmentalPracticeDefinition()
                 else -> DebugTrainingRoom.createDefinition()
             }
-            environmentSystem.loadRoom(roomId = zone.id, definition = zone.environment)
+            environmentSystem.stopAllBoulderMovementAudio(queuedEvents)
+            environmentSystem.loadRoom(
+                roomId = zone.id,
+                definition = zone.environment,
+                activePhases = currentEffectiveWorldPhases()
+            )
+            contextualInteractionResolver.reset()
         }
         playerPos = clampToZoneShape(DebugTrainingRoom.DEFAULT_SPAWN)
         playerFacing = DebugTrainingRoom.INITIAL_FACING
@@ -1422,9 +1480,30 @@ class GameEngine @JvmOverloads constructor(
         equipmentLoadout = EquipmentLoadout()
     }
 
-    fun triggerNearbyInteract(): EngineEvent? {
-        val node = findNearbyInteractable() ?: return null
-        return EngineEvent.InteractTriggered(node)
+    fun triggerNearbyInteract(): EngineEvent? =
+        triggerContextualInteract(expectedTarget = null).firstOrNull {
+            it !is EngineEvent.SoundTriggered && it !is EngineEvent.EnvironmentalAudioTriggered
+        }
+
+    fun isAnyBoulderMoving(): Boolean = environmentSystem.isAnyBoulderMoving()
+
+    /**
+     * Delegates contextual interaction revalidation and activation to [ContextualInteractionResolver].
+     */
+    fun triggerContextualInteract(expectedTarget: ContextualInteractTarget? = null): List<EngineEvent> {
+        if (defeatHoldRemainingSec > 0f) return emptyList()
+        return contextualInteractionResolver.activate(
+            expectedTarget = expectedTarget,
+            playerPos = playerPos,
+            playerRadius = 18f,
+            playerFacing = playerFacing,
+            interactables = zone.interactables,
+            environmentSystem = environmentSystem,
+            obstacles = activeObstacles,
+            onSpawnRewardFloatingText = { amountAes ->
+                spawnFloatingText("+$amountAes AES", playerPos + Vec2(0f, -42f), GamePalette.BURNISHED_GOLD)
+            }
+        )
     }
 
     fun tick(dtRaw: Float): List<EngineEvent> {
@@ -1448,6 +1527,7 @@ class GameEngine @JvmOverloads constructor(
             if (bannerTimerSec <= 0f) activeBanner = null
         }
         environmentSystem.tickCooldowns(dt)
+        contextualInteractionResolver.tickCooldowns(dt)
 
         if (elementCooldowns.isNotEmpty()) {
             cooldownScratchKeys.clear()
@@ -1544,7 +1624,9 @@ class GameEngine @JvmOverloads constructor(
         val basePlayerSpeed = 272f * castFactor * windUpMoveFactor * stoneguardMoveFactor
         if (isLiveNeutralCombatActive() && trainingPlayerStaggerSec > 0f) {
             // Staggered player cannot voluntarily move or advance casts.
+            environmentSystem.clearPushContact()
         } else if (isLiveNeutralCombatActive() && playerKnockback != null) {
+            environmentSystem.clearPushContact()
             advancePlayerKnockback(dt, basePlayerSpeed, events)
             if (trainingDefeatResetSec > 0f) return events
         } else if (moveInput.length() > 0.05f) {
@@ -1557,11 +1639,13 @@ class GameEngine @JvmOverloads constructor(
                 baseSpeed = basePlayerSpeed,
                 dt = dt,
                 walkableRects = zone.walkableRects,
-                obstacles = zone.obstacles,
+                obstacles = activeObstacles,
                 enemies = enemies,
                 events = events
             )
             isPlayerMovingThisTick = playerPos.distanceTo(prevPos) > 0.01f
+        } else {
+            environmentSystem.clearPushContact()
         }
 
         if (isLiveNeutralCombatActive() && trainingPlayerStaggerSec <= 0f) {
@@ -1615,10 +1699,13 @@ class GameEngine @JvmOverloads constructor(
                 val previousZoneId = zone.id
                 if (isAdventureRoomActive()) {
                     val resolvedDest = ProductionAdventureRoomResolver.resolveForExit(nextZone, exit)
-                    val sameSection = activeAdventureResume?.sectionId == null ||
-                        nextZone.sectionId == null ||
-                        activeAdventureResume?.sectionId == nextZone.sectionId
-                    if (!sameSection) {
+                    val visitTransition = ProductionAdventureRoomResolver.resolveVisitTransition(
+                        currentResume = activeAdventureResume,
+                        currentZone = zone,
+                        nextZone = resolvedDest.zone,
+                        transitionSequence = 0L
+                    )
+                    if (visitTransition.resetVisitDefeats) {
                         adventureVisitDefeatedPlacements.clear()
                         productionEncounterRuntime.resetVisitRewards()
                     }
@@ -1664,7 +1751,7 @@ class GameEngine @JvmOverloads constructor(
             enemies = enemies,
             playerPos = playerPos,
             walkableRects = zone.walkableRects,
-            obstacles = zone.obstacles,
+            obstacles = activeObstacles,
             dt = dt,
             isPendingClear = { pendingTrainingClearOnWaveEnd },
             flushPendingClear = ::flushPendingTrainingClear,
@@ -1719,7 +1806,7 @@ class GameEngine @JvmOverloads constructor(
             environmentSystem.updateLaunchedBoulders(
                 dt = dt,
                 walkableRects = zone.walkableRects,
-                obstacles = zone.obstacles,
+                obstacles = activeObstacles,
                 playerPos = playerPos,
                 playerRadius = 18f,
                 playerSize = playerSizeCategory,
@@ -1731,20 +1818,18 @@ class GameEngine @JvmOverloads constructor(
                 playerPos = playerPos,
                 playerRadius = 18f,
                 enemies = enemies,
-                events = events
+                events = events,
+                walkableRects = zone.walkableRects,
+                obstacles = activeObstacles,
+                onPlayerUnstuck = { playerPos = it },
+                dt = dt
             )
-            val pickups = environmentSystem.collectNearbyRewards(
+            environmentSystem.updateWildlife(
                 playerPos = playerPos,
-                playerRadius = 18f,
+                dt = dt,
                 events = events
             )
-            if (pickups.isNotEmpty()) {
-                val totalAes = pickups.sumOf { it.collectedAes }
-                if (totalAes > 0L) {
-                    spawnFloatingText("+$totalAes AES", playerPos + Vec2(0f, -42f), GamePalette.BURNISHED_GOLD)
-                    events += EngineEvent.SoundTriggered(GameSoundEffect.HEAL)
-                }
-            }
+            environmentSystem.flushBoulderMovementAudio(events)
         }
 
         if (queuedEvents.isNotEmpty()) {
@@ -1889,14 +1974,19 @@ class GameEngine @JvmOverloads constructor(
         }
     }
 
-    private fun triggerTrainingDefeatReset(events: MutableList<EngineEvent>) {
-        trainingDefeatResetSec = DebugTrainingRoom.TRAINING_DEFEAT_RESET_SEC
+    private fun clearTransientDefeatCombatState() {
         cancelPendingLiveCast()
         stoneguardState.clear()
         clearKnockbackState()
         enemyAttackStates.values.forEach { it.clearActiveAttack() }
         moveInput = Vec2.Zero
         removeEnemyTelegraphs(enemyId = null)
+    }
+
+    private fun triggerTrainingDefeatReset(events: MutableList<EngineEvent>) {
+        trainingDefeatResetSec = DebugTrainingRoom.TRAINING_DEFEAT_RESET_SEC
+        clearTransientDefeatCombatState()
+        environmentSystem.stopAllBoulderMovementAudio(events)
         val defeatBanner = when {
             trainingProgression != null -> "Defeated — retrying wave…"
             earthProgression != null -> "Defeated — retrying encounter…"
@@ -1908,17 +1998,15 @@ class GameEngine @JvmOverloads constructor(
 
     private fun triggerProductionDefeat(events: MutableList<EngineEvent>) {
         if (pendingProductionDefeatEventKey != null) return
-        productionDefeatSeq += 1L
         val safeRoom = zone.id.replace('.', '_')
-        val eventKey = "DEFEAT_${safeRoom}_$productionDefeatSeq"
+        val token = defeatEventIdGenerator().trim().ifEmpty {
+            java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+        }
+        val eventKey = "DEFEAT_${safeRoom}_$token"
         pendingProductionDefeatEventKey = eventKey
         defeatHoldRemainingSec = DebugTrainingRoom.TRAINING_DEFEAT_RESET_SEC
-        cancelPendingLiveCast()
-        stoneguardState.clear()
-        clearKnockbackState()
-        enemyAttackStates.values.forEach { it.clearActiveAttack() }
-        moveInput = Vec2.Zero
-        removeEnemyTelegraphs(enemyId = null)
+        clearTransientDefeatCombatState()
+        environmentSystem.stopAllBoulderMovementAudio(events)
         showBanner("Defeated — recovering at checkpoint…", DebugTrainingRoom.TRAINING_DEFEAT_RESET_SEC)
         events += EngineEvent.SoundTriggered(GameSoundEffect.DEFEAT)
         events += EngineEvent.ProductionPlayerDefeated(
@@ -2262,7 +2350,9 @@ class GameEngine @JvmOverloads constructor(
         if (reward != null) {
             adventureVisitDefeatedPlacements.add(reward.placementId)
             val basePerm = activeAdventurePermanent
+            var resolvedPerm: com.example.data.AdventurePermanentState? = null
             if (basePerm != null) {
+                val prevLevel = ExperienceCurve.levelForXpUnits(basePerm.characterXpUnits)
                 val updatedPerm = ProductionEncounterRuntime.applyRewardToPermanentState(
                     permanentState = basePerm,
                     characterXpUnits = reward.characterXpUnits,
@@ -2271,9 +2361,17 @@ class GameEngine @JvmOverloads constructor(
                     trainingPoints = reward.trainingPoints,
                     actualHpAfter = trainingPlayerHp.toLong()
                 )
+                resolvedPerm = updatedPerm
                 syncAdventurePermanentState(updatedPerm)
                 trainingPlayerHp = updatedPerm.actualHp.toInt().coerceIn(0, trainingPlayerMaxHp)
                 playerHp = trainingPlayerHp
+                val nextLevel = ExperienceCurve.levelForXpUnits(updatedPerm.characterXpUnits)
+                if (nextLevel > prevLevel) {
+                    lastXpLevelUpEventId += 1L
+                    levelUpNoticeText = "Level Up! Lv. $nextLevel"
+                    neutralLevelUpNoticeText = null
+                    levelUpNoticeTimerSec = 3.00f
+                }
             }
             val xpWhole = reward.characterXpUnits / ExperienceRewardCalculator.XP_UNITS_PER_WHOLE_XP
             if (xpWhole > 0L) {
@@ -2291,7 +2389,8 @@ class GameEngine @JvmOverloads constructor(
                 elementXpUnitsByElement = reward.elementXpUnitsByElement,
                 trainingStat = reward.trainingStat,
                 trainingPoints = reward.trainingPoints,
-                actualHpAfter = trainingPlayerHp
+                actualHpAfter = trainingPlayerHp,
+                resolvedPermanentState = resolvedPerm
             )
         }
         lastExitLockedState = isEncounterLockedForAdventure()
@@ -2338,6 +2437,8 @@ class GameEngine @JvmOverloads constructor(
             clearTrainingCombatState()
         }
         zone = targetZone
+        val effectivePhases = currentEffectiveWorldPhases()
+        rebuildActiveObstacles(effectivePhases, ensurePlayerUnstuck = false)
         playerPos = clampToZoneShape(spawnPos)
         if (initialFacing != null) {
             playerFacing = initialFacing
@@ -2357,14 +2458,17 @@ class GameEngine @JvmOverloads constructor(
             enemies += DebugTrainingRoom.createTrainingTarget(nextEntityId++)
         }
         val activePerm = if (isAdventureRoomActive()) activeAdventurePermanent else null
+        environmentSystem.stopAllBoulderMovementAudio(queuedEvents)
         environmentSystem.loadRoom(
             roomId = targetZone.id,
             definition = targetZone.environment,
             persistentCompletedPuzzleIds = activePerm?.completedPuzzleIds ?: emptySet(),
             persistentRevealedRewardIds = activePerm?.revealedRewardIds ?: emptySet(),
             persistentCollectedRewardIds = activePerm?.collectedRewardIds ?: emptySet(),
-            persistentRewardRemainingAesById = activePerm?.rewardRemainingAesById ?: emptyMap()
+            persistentRewardRemainingAesById = activePerm?.rewardRemainingAesById ?: emptyMap(),
+            activePhases = currentEffectiveWorldPhases()
         )
+        contextualInteractionResolver.reset()
         lastExitLockedState = isTrainingRoomExitLocked()
 
         ambientParticles.clear()
@@ -2405,7 +2509,7 @@ class GameEngine @JvmOverloads constructor(
             radius = radius,
             delta = delta,
             walkableRects = zone.walkableRects,
-            obstacles = zone.obstacles,
+            obstacles = activeObstacles,
             preferredDirection = preferredDirection
         )
 
@@ -2415,7 +2519,7 @@ class GameEngine @JvmOverloads constructor(
             radius = radius,
             delta = delta,
             walkableRects = zone.walkableRects,
-            obstacles = zone.obstacles
+            obstacles = activeObstacles
         )
 
     fun captureEnvironmentSnapshot(): ActiveEnvironmentSnapshot =
@@ -2582,7 +2686,22 @@ class GameEngine @JvmOverloads constructor(
         )
 
     private fun findNearbyInteractable(): InteractableNode? =
-        zone.interactables.firstOrNull { it.position.distanceTo(playerPos) <= it.radius + 14f }
+        contextualInteractionResolver.findNearbyInteractable(
+            interactables = zone.interactables,
+            playerPos = playerPos,
+            obstacles = activeObstacles,
+            activePhases = currentEffectiveWorldPhases()
+        )
+
+    private fun findContextualInteractTarget(): ContextualInteractTarget? =
+        contextualInteractionResolver.resolve(
+            playerPos = playerPos,
+            playerRadius = 18f,
+            playerFacing = playerFacing,
+            interactables = zone.interactables,
+            environmentSystem = environmentSystem,
+            obstacles = activeObstacles
+        )
 
     private fun showBanner(text: String, durationSec: Float) {
         activeBanner = text
@@ -2705,6 +2824,13 @@ class GameEngine @JvmOverloads constructor(
                     earthProgression!!.characterTrack.progressRatio.toFloat().coerceIn(0f, 1f)
                 else -> 0f
             },
+            characterLevel = when {
+                isAdventureRoomActive() -> adventureCharacterLevel
+                trainingProgression != null -> trainingProgression!!.characterTrack.level
+                earthProgression != null -> earthProgression!!.characterTrack.level
+                trainingCharacterLevelPreset > 0 -> trainingCharacterLevelPreset
+                else -> 0
+            },
             simulationElapsedSec = simulationElapsedSec,
             isPlayerMoving = isPlayerMovingThisTick,
             isAdventureMode = isAdventureRoomActive(),
@@ -2715,7 +2841,10 @@ class GameEngine @JvmOverloads constructor(
             breakables = if (environmentSystem.hasActiveEnvironment) environmentSystem.currentBreakables() else emptyList(),
             pressurePlates = if (environmentSystem.hasActiveEnvironment) environmentSystem.currentPlates() else emptyList(),
             rewards = if (environmentSystem.hasActiveEnvironment) environmentSystem.currentRewards() else emptyList(),
-            environmentalPracticeIncludeHostile = environmentalPracticeIncludeHostile
+            environmentalPracticeIncludeHostile = environmentalPracticeIncludeHostile,
+            contextualInteract = findContextualInteractTarget(),
+            activePhases = currentEffectiveWorldPhases(),
+            wildlife = if (environmentSystem.hasActiveEnvironment) environmentSystem.currentWildlife() else emptyList()
         )
     }
 

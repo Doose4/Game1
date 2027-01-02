@@ -51,7 +51,8 @@ data class ObstacleRectJsonDto(
     val width: Float? = null,
     val height: Float? = null,
     val kind: String? = null,
-    val visualKey: String? = null
+    val visualKey: String? = null,
+    val phaseCondition: String? = null
 )
 
 data class RoomEntranceJsonDto(
@@ -77,7 +78,10 @@ data class InteractableNodeJsonDto(
     val type: String? = null,
     val position: Vec2JsonDto? = null,
     val radius: Float? = null,
-    val accentColor: String? = null
+    val accentColor: String? = null,
+    val interactionVerb: String? = null,
+    val phaseCondition: String? = null,
+    val visualKey: String? = null
 )
 
 data class EnemySpawnJsonDto(
@@ -118,7 +122,10 @@ data class ZoneJsonDto(
     val isLockedEncounter: Boolean? = null,
     val isHometown: Boolean? = null,
     val allowLiveCombat: Boolean? = null,
-    val isOpeningDefeatExempt: Boolean? = null
+    val isOpeningDefeatExempt: Boolean? = null,
+    val environment: EnvironmentJsonDto? = null,
+    val retryCheckpointRoomId: String? = null,
+    val retryCheckpointEntranceId: String? = null
 )
 
 data class ZoneValidationError(
@@ -155,7 +162,9 @@ object ZoneContentLoader {
         inputStream: InputStream,
         fileName: String = DEFAULT_ZONES_FILE,
         enemyRegistry: EnemyRegistry = EnemyCatalog,
-        expectedDialogueRefs: List<DialogueInteractableRef> = emptyList()
+        expectedDialogueRefs: List<DialogueInteractableRef> = emptyList(),
+        knownVisualKeys: Set<String>? = null,
+        onWarning: ((ZoneValidationWarning) -> Unit)? = null
     ): List<ZoneDefinition> {
         val json = try {
             inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -171,14 +180,16 @@ object ZoneContentLoader {
                 )
             )
         }
-        return loadFromJson(json, fileName, enemyRegistry, expectedDialogueRefs)
+        return loadFromJson(json, fileName, enemyRegistry, expectedDialogueRefs, knownVisualKeys, onWarning)
     }
 
     fun loadFromJson(
         json: String,
         fileName: String = DEFAULT_ZONES_FILE,
         enemyRegistry: EnemyRegistry = EnemyCatalog,
-        expectedDialogueRefs: List<DialogueInteractableRef> = emptyList()
+        expectedDialogueRefs: List<DialogueInteractableRef> = emptyList(),
+        knownVisualKeys: Set<String>? = null,
+        onWarning: ((ZoneValidationWarning) -> Unit)? = null
     ): List<ZoneDefinition> {
         if (json.isBlank()) {
             throw ZoneValidationException(
@@ -236,7 +247,9 @@ object ZoneContentLoader {
             fileDto = parsed,
             fileName = fileName,
             enemyRegistry = enemyRegistry,
-            expectedDialogueRefs = expectedDialogueRefs
+            expectedDialogueRefs = expectedDialogueRefs,
+            knownVisualKeys = knownVisualKeys,
+            onWarning = onWarning
         )
     }
 }
@@ -250,9 +263,12 @@ object ZoneContentValidator {
         fileDto: ZonesFileDto,
         fileName: String = ZoneContentLoader.DEFAULT_ZONES_FILE,
         enemyRegistry: EnemyRegistry = EnemyCatalog,
-        expectedDialogueRefs: List<DialogueInteractableRef> = emptyList()
+        expectedDialogueRefs: List<DialogueInteractableRef> = emptyList(),
+        knownVisualKeys: Set<String>? = null,
+        onWarning: ((ZoneValidationWarning) -> Unit)? = null
     ): List<ZoneDefinition> {
         val errors = mutableListOf<ZoneValidationError>()
+        val warnings = mutableListOf<ZoneValidationWarning>()
 
         when (val version = fileDto.schemaVersion) {
             null -> errors += ZoneValidationError(
@@ -292,7 +308,6 @@ object ZoneContentValidator {
         }
 
         val seenZoneIds = mutableSetOf<String>()
-        val seenInteractableIds = mutableSetOf<String>()
         val seenDialogueInteractables = mutableSetOf<String>()
         val expectedRefByInteractable = expectedDialogueRefs.associateBy { it.interactableId }
         val result = ArrayList<ZoneDefinition>(rawZones.size)
@@ -347,17 +362,32 @@ object ZoneContentValidator {
             val obstacles = parseObstacles(dto.obstacles, fileName, zoneLabel, errors)
             val exits = parseExits(dto.exits, fileName, zoneLabel, errors)
             val entrances = parseEntrances(dto.entrances, fileName, zoneLabel, walkableRects, obstacles, errors)
+            val floorVisualKey = dto.floorVisualKey?.trim()?.takeIf { it.isNotEmpty() }
+            EnvironmentContentValidator.warnIfUnknownVisualKey(
+                floorVisualKey, knownVisualKeys, fileName, zoneLabel, "floorVisualKey", zoneLabel, warnings
+            )
             val interactables = parseInteractables(
                 rawList = dto.interactables,
                 fileName = fileName,
                 zoneLabel = zoneLabel,
                 zoneId = zoneId,
-                seenInteractableIds = seenInteractableIds,
                 seenDialogueInteractables = seenDialogueInteractables,
                 expectedRefByInteractable = expectedRefByInteractable,
-                errors = errors
+                knownVisualKeys = knownVisualKeys,
+                errors = errors,
+                warnings = warnings
             )
-            val enemySpawns = parseEnemySpawns(dto.enemySpawns, fileName, zoneLabel, zoneId ?: zoneLabel, enemyRegistry, errors)
+            val enemySpawns = parseEnemySpawns(dto.enemySpawns, fileName, zoneLabel, zoneId ?: zoneLabel, enemyRegistry, errors, warnings)
+            val roomEnvironment = EnvironmentContentValidator.validateAndConvert(
+                dto = dto.environment,
+                fileName = fileName,
+                zoneId = zoneLabel,
+                walkableRects = walkableRects,
+                obstacles = obstacles,
+                knownVisualKeys = knownVisualKeys,
+                errors = errors,
+                warnings = warnings
+            )
 
             if (defaultSpawn != null && walkableRects != null && walkableRects.isNotEmpty() && obstacles != null) {
                 if (CollisionSystem.isPointBlocked(defaultSpawn, PLAYER_COLLISION_RADIUS, walkableRects, obstacles)) {
@@ -410,7 +440,7 @@ object ZoneContentValidator {
                     compassOrder = dto.compassOrder,
                     compassDescription = dto.compassDescription?.trim()?.takeIf { it.isNotEmpty() },
                     compassRegion = dto.compassRegion?.trim()?.takeIf { it.isNotEmpty() },
-                    floorVisualKey = dto.floorVisualKey?.trim()?.takeIf { it.isNotEmpty() },
+                    floorVisualKey = floorVisualKey,
                     dungeonId = dto.dungeonId?.trim()?.takeIf { it.isNotEmpty() },
                     sectionId = dto.sectionId?.trim()?.takeIf { it.isNotEmpty() },
                     checkpointId = dto.checkpointId?.trim()?.takeIf { it.isNotEmpty() },
@@ -418,7 +448,10 @@ object ZoneContentValidator {
                     isLockedEncounter = dto.isLockedEncounter ?: false,
                     isHometown = dto.isHometown ?: false,
                     allowLiveCombat = dto.allowLiveCombat ?: true,
-                    isOpeningDefeatExempt = dto.isOpeningDefeatExempt ?: false
+                    isOpeningDefeatExempt = dto.isOpeningDefeatExempt ?: false,
+                    environment = roomEnvironment,
+                    retryCheckpointRoomId = dto.retryCheckpointRoomId?.trim()?.takeIf { it.isNotEmpty() },
+                    retryCheckpointEntranceId = dto.retryCheckpointEntranceId?.trim()?.takeIf { it.isNotEmpty() }
                 )
             }
         }
@@ -467,10 +500,54 @@ object ZoneContentValidator {
                     )
                 }
             }
+            val retryRoomId = zone.retryCheckpointRoomId
+            if (retryRoomId != null) {
+                val retryTarget = zoneById[retryRoomId]
+                if (retryTarget == null) {
+                    if (retryRoomId !in seenZoneIds) {
+                        errors += ZoneValidationError(
+                            file = fileName,
+                            zoneId = zone.id,
+                            field = "retryCheckpointRoomId",
+                            message = "retryCheckpointRoomId '$retryRoomId' does not exist in zone catalog."
+                        )
+                    }
+                } else {
+                    if (retryTarget.walkableRects.isEmpty()) {
+                        errors += ZoneValidationError(
+                            file = fileName,
+                            zoneId = zone.id,
+                            field = "retryCheckpointRoomId",
+                            message = "retryCheckpointRoomId '$retryRoomId' has no walkable geometry."
+                        )
+                    }
+                    val retryEntId = zone.retryCheckpointEntranceId
+                    if (retryEntId != null && retryTarget.entrances.isNotEmpty() &&
+                        retryTarget.entrances.none { it.id == retryEntId }
+                    ) {
+                        errors += ZoneValidationError(
+                            file = fileName,
+                            zoneId = zone.id,
+                            field = "retryCheckpointEntranceId",
+                            message = "retryCheckpointEntranceId '$retryEntId' was not found in retry room '${retryTarget.id}'."
+                        )
+                    }
+                }
+            } else if (zone.retryCheckpointEntranceId != null) {
+                errors += ZoneValidationError(
+                    file = fileName,
+                    zoneId = zone.id,
+                    field = "retryCheckpointEntranceId",
+                    message = "retryCheckpointEntranceId requires retryCheckpointRoomId to be set."
+                )
+            }
         }
 
         if (errors.isNotEmpty()) {
             throw ZoneValidationException(errors)
+        }
+        if (onWarning != null) {
+            warnings.forEach(onWarning)
         }
         return result
     }
@@ -542,7 +619,8 @@ object ZoneContentValidator {
                     width = width,
                     height = height,
                     kind = kind,
-                    visualKey = dto.visualKey?.trim()?.takeIf { it.isNotEmpty() }
+                    visualKey = dto.visualKey?.trim()?.takeIf { it.isNotEmpty() },
+                    phaseCondition = dto.phaseCondition?.trim()?.takeIf { it.isNotEmpty() }
                 )
             } else {
                 allValid = false
@@ -665,16 +743,18 @@ object ZoneContentValidator {
         fileName: String,
         zoneLabel: String,
         zoneId: String?,
-        seenInteractableIds: MutableSet<String>,
         seenDialogueInteractables: MutableSet<String>,
         expectedRefByInteractable: Map<String, DialogueInteractableRef>,
-        errors: MutableList<ZoneValidationError>
+        knownVisualKeys: Set<String>?,
+        errors: MutableList<ZoneValidationError>,
+        warnings: MutableList<ZoneValidationWarning>
     ): List<InteractableNode>? {
         if (rawList == null) {
             errors += ZoneValidationError(fileName, zoneLabel, "interactables", "Missing required 'interactables' array.")
             return null
         }
         val list = ArrayList<InteractableNode>(rawList.size)
+        val seenLocalIds = mutableSetOf<String>()
         var allValid = true
         rawList.forEachIndexed { idx, dto ->
             val prefix = "interactables[$idx]"
@@ -683,25 +763,38 @@ object ZoneContentValidator {
                 allValid = false
                 return@forEachIndexed
             }
-            val rawId = dto.id?.trim()
-            val id = if (rawId.isNullOrEmpty()) {
-                errors += ZoneValidationError(fileName, zoneLabel, "$prefix.id", "Missing or blank required field 'id'.")
-                null
-            } else if (!seenInteractableIds.add(rawId)) {
-                errors += ZoneValidationError(fileName, zoneLabel, "$prefix.id", "Duplicate interactable id '$rawId' across zones.")
-                null
-            } else {
-                rawId
-            }
-
             val label = requireNonBlankString(dto.label, fileName, zoneLabel, "$prefix.label", errors)
             val type = parseEnum<InteractableType>(dto.type, fileName, zoneLabel, "$prefix.type", errors)
             val position = parseVec2(dto.position, fileName, zoneLabel, "$prefix.position", errors)
             val radius = requirePositiveFloat(dto.radius, fileName, zoneLabel, "$prefix.radius", errors)
             val accentColor = parseArgbHex(dto.accentColor, fileName, zoneLabel, "$prefix.accentColor", errors)
+            val interactionVerb = if (dto.interactionVerb != null) {
+                parseEnum<com.example.game.environment.InteractionVerb>(
+                    dto.interactionVerb, fileName, zoneLabel, "$prefix.interactionVerb", errors
+                )
+            } else {
+                null
+            }
+            val rawId = dto.id?.trim()
+            val isDialogue = type != null && type in MapDialogueRegistry.DIALOGUE_INTERACTABLE_TYPES
+            val id = when {
+                rawId.isNullOrEmpty() -> {
+                    errors += ZoneValidationError(fileName, zoneLabel, "$prefix.id", "Missing or blank required field 'id'.")
+                    null
+                }
+                !seenLocalIds.add(rawId) -> {
+                    errors += ZoneValidationError(fileName, zoneLabel, "$prefix.id", "Duplicate interactable id '$rawId' in zone '$zoneLabel'.")
+                    null
+                }
+                isDialogue && rawId in seenDialogueInteractables -> {
+                    errors += ZoneValidationError(fileName, zoneLabel, "$prefix.id", "Duplicate interactable id '$rawId' across zones (dialogue/lore must be globally unique).")
+                    null
+                }
+                else -> rawId
+            }
 
             var dialogueRefValid = true
-            if (id != null && type != null && type in MapDialogueRegistry.DIALOGUE_INTERACTABLE_TYPES) {
+            if (id != null && type != null && isDialogue) {
                 val expectedRef = expectedRefByInteractable[id]
                 if (expectedRef == null) {
                     errors += ZoneValidationError(
@@ -736,6 +829,12 @@ object ZoneContentValidator {
                 }
             }
 
+            val visualKey = dto.visualKey?.trim()?.takeIf { it.isNotEmpty() }
+            EnvironmentContentValidator.warnIfUnknownVisualKey(
+                visualKey, knownVisualKeys, fileName, zoneLabel, "$prefix.visualKey", id ?: prefix, warnings
+            )
+            val phaseCondition = dto.phaseCondition?.trim()?.takeIf { it.isNotEmpty() }
+
             if (
                 id != null &&
                 label != null &&
@@ -743,6 +842,7 @@ object ZoneContentValidator {
                 position != null &&
                 radius != null &&
                 accentColor != null &&
+                (dto.interactionVerb == null || interactionVerb != null) &&
                 dialogueRefValid
             ) {
                 list += InteractableNode(
@@ -751,7 +851,10 @@ object ZoneContentValidator {
                     type = type,
                     position = position,
                     radius = radius,
-                    accentColorArgb = accentColor
+                    accentColorArgb = accentColor,
+                    interactionVerb = interactionVerb,
+                    phaseCondition = phaseCondition,
+                    visualKey = visualKey
                 )
             } else {
                 allValid = false
@@ -766,7 +869,8 @@ object ZoneContentValidator {
         zoneLabel: String,
         zoneId: String,
         enemyRegistry: EnemyRegistry,
-        errors: MutableList<ZoneValidationError>
+        errors: MutableList<ZoneValidationError>,
+        warnings: MutableList<ZoneValidationWarning>
     ): List<EnemySpawn>? {
         if (rawList == null) {
             errors += ZoneValidationError(fileName, zoneLabel, "enemySpawns", "Missing required 'enemySpawns' array.")
@@ -821,6 +925,7 @@ object ZoneContentValidator {
             }
             val rawPlacementId = dto.placementId?.trim()
             val placementIdValid = if (rawPlacementId != null) {
+                val scoped = com.example.game.environment.RoomScopedIds.scope(zoneId, rawPlacementId)
                 when {
                     rawPlacementId.isEmpty() -> {
                         errors += ZoneValidationError(
@@ -840,7 +945,7 @@ object ZoneContentValidator {
                         )
                         false
                     }
-                    !seenPlacements.add(rawPlacementId) -> {
+                    !seenPlacements.add(scoped) -> {
                         errors += ZoneValidationError(
                             file = fileName,
                             zoneId = zoneLabel,
@@ -854,6 +959,12 @@ object ZoneContentValidator {
             } else {
                 val fallbackId = "PL_${zoneId.replace('.', '_')}_$idx"
                 seenPlacements.add(fallbackId)
+                warnings += ZoneValidationWarning(
+                    file = fileName,
+                    zoneId = zoneLabel,
+                    field = "$prefix.placementId",
+                    message = "Enemy spawn omits explicit placementId; falling back to order-dependent '$fallbackId'."
+                )
                 true
             }
             val position = parseVec2(dto.position, fileName, zoneLabel, "$prefix.position", errors)

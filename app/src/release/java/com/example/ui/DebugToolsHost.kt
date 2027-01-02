@@ -21,7 +21,38 @@ object DebugToolsHost {
     fun DeveloperToolsOverlay(
         textScaleFactor: Float,
         onLaunchTrainingGrounds: () -> Unit,
+        onStartOpeningPreview: () -> Unit,
+        onStartTownPreview: () -> Unit,
         onOpenSaveDiagnostics: () -> Unit,
+        onDismiss: () -> Unit
+    ) = Unit
+
+    fun buildWorldPreviewLaunchConfig(context: android.content.Context): WorldPreviewLaunchConfig? = null
+
+    @Composable
+    fun WorldPreviewMenuOverlay(
+        frame: GameWorldFrame,
+        viewModel: GameViewModel,
+        userSettings: UserSettings,
+        frameTimingSnapshot: FrameTimingSnapshot,
+        visualCache: VisualAssetCache,
+        visualCacheStats: VisualCacheStats,
+        viewportObstacleStats: ViewportObstacleStats,
+        activePhase: String,
+        characterPresentationMode: CharacterPresentationMode,
+        spriteDisplaySize: Pair<Float, Float>,
+        onSelectPhase: (String) -> Unit,
+        onSelectCharacterPresentationMode: (CharacterPresentationMode) -> Unit,
+        onSelectSpriteDisplaySize: (Pair<Float, Float>) -> Unit,
+        onUpdateCacheStats: (VisualCacheStats) -> Unit,
+        onResetPreview: () -> Unit,
+        onStartOpeningPreview: () -> Unit,
+        onStartTownPreview: () -> Unit,
+        onUpdateSfxVolume: (Float) -> Unit,
+        onUpdateTextScale: (HudTextScale) -> Unit,
+        onUpdateKitingAutoAim: (Boolean) -> Unit,
+        onUpdateVibrationEnabled: (Boolean) -> Unit,
+        onReturnToTitle: () -> Unit,
         onDismiss: () -> Unit
     ) = Unit
 

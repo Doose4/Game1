@@ -164,15 +164,25 @@ fun isObstacleVisible(
     val baseTop = obs.y * obliqueYScale
     val baseHeight = obs.height * obliqueYScale
     val baseBottom = baseTop + baseHeight
-    val extrudeH = obstacleExtrudeHeight(obs.kind)
-    val crownOverhang = when (obs.kind) {
-        ObstacleKind.OBSIDIAN_SPIRE -> 16f
-        ObstacleKind.SHARP_TREE -> min(obs.width, baseHeight) * 0.45f
+    val vKey = obs.visualKey
+    val extrudeH = when {
+        vKey == "geo_building_tall" -> 72f
+        vKey == "geo_building_hall" -> 58f
+        vKey == "geo_building" -> 48f
+        vKey == "geo_building_hut" -> 36f
+        vKey == "geo_tree" -> 54f
+        else -> obstacleExtrudeHeight(obs.kind)
+    }
+    val crownOverhang = when {
+        vKey == "geo_tree" -> 34f
+        vKey?.startsWith("geo_building") == true -> 14f
+        obs.kind == ObstacleKind.OBSIDIAN_SPIRE -> 16f
+        obs.kind == ObstacleKind.SHARP_TREE -> min(obs.width, baseHeight) * 0.45f
         else -> 0f
     }
 
-    val left = obs.x - 4f
-    val right = obs.x + obs.width + 10f
+    val left = obs.x - crownOverhang - 4f
+    val right = obs.x + obs.width + crownOverhang + 10f
     val top = baseTop - extrudeH - crownOverhang - 4f
     val bottom = baseBottom + 12f
     return isObliqueBoundsVisible(left, top, right, bottom, viewport)

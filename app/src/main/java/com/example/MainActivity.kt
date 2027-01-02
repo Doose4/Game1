@@ -61,6 +61,7 @@ import com.example.ui.SaveIndicatorBadge
 import com.example.ui.TitleScreen
 import com.example.ui.TitleSettingsDialog
 import com.example.ui.UnsavedQuitWarningDialog
+import com.example.ui.ViewportObstacleStats
 import com.example.ui.WorldCanvas
 import com.example.ui.rendering.CharacterPresentationMode
 import com.example.ui.rendering.HoodAppearance
@@ -93,12 +94,7 @@ fun AppContent() {
 @Composable
 private fun GameSessionScreen(defaultHeroName: String) {
     val context = LocalContext.current
-    val soundFxManager = remember { SoundFxManager() }
     val hapticManager = remember(context) { HapticFeedbackManager(context.applicationContext) }
-
-    DisposableEffect(soundFxManager) {
-        onDispose { soundFxManager.release() }
-    }
 
     val viewModel: GameViewModel = viewModel(
         factory = viewModelFactory {
@@ -111,8 +107,9 @@ private fun GameSessionScreen(defaultHeroName: String) {
                     adventureRepository = RoomAdventureRepository(db),
                     defaultHeroName = defaultHeroName,
                     settingsStore = UserSettingsStore(app),
-                    soundPlayer = soundFxManager,
-                    hapticPlayer = hapticManager
+                    soundPlayer = SoundFxManager(),
+                    hapticPlayer = hapticManager,
+                    releaseSoundOnClear = true
                 )
             }
         }
@@ -126,6 +123,8 @@ private fun GameSessionScreen(defaultHeroName: String) {
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val userSettings by viewModel.userSettings.collectAsStateWithLifecycle()
     val frameTimingSnapshot by viewModel.frameTimingSnapshot.collectAsStateWithLifecycle()
+    val worldPreviewPhase by viewModel.worldPreviewPhase.collectAsStateWithLifecycle()
+    val previewAdventureUiState by viewModel.previewAdventureUiState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var showTitleSettings by rememberSaveable { mutableStateOf(false) }
@@ -160,6 +159,7 @@ private fun GameSessionScreen(defaultHeroName: String) {
 
     var debugCharacterPresentationMode by remember { mutableStateOf(CharacterPresentationMode.GEOMETRIC) }
     var debugHoodAppearance by remember { mutableStateOf(HoodAppearance.HOOD_DOWN) }
+    var debugSpriteDisplaySize by remember { mutableStateOf(40f to 60f) }
 
     Box(
         modifier = Modifier
@@ -258,6 +258,18 @@ private fun GameSessionScreen(defaultHeroName: String) {
                                     showDeveloperTools = false
                                     viewModel.launchStandaloneTrainingGrounds()
                                 },
+                                onStartOpeningPreview = {
+                                    showDeveloperTools = false
+                                    DebugToolsHost.buildWorldPreviewLaunchConfig(context)?.let { cfg ->
+                                        viewModel.launchWorldPreview(cfg, startInTown = false)
+                                    }
+                                },
+                                onStartTownPreview = {
+                                    showDeveloperTools = false
+                                    DebugToolsHost.buildWorldPreviewLaunchConfig(context)?.let { cfg ->
+                                        viewModel.launchWorldPreview(cfg, startInTown = true)
+                                    }
+                                },
                                 onOpenSaveDiagnostics = {
                                     showDeveloperTools = false
                                     showDebugAdventureProof = true
@@ -307,7 +319,8 @@ private fun GameSessionScreen(defaultHeroName: String) {
                                 onLiveAbilityActivate = { element, gesture ->
                                     inputAllowed && viewModel.triggerLiveAbility(element, gesture)
                                 },
-                                inputEnabled = inputAllowed
+                                inputEnabled = inputAllowed,
+                                onContextualInteract = viewModel::interactWithContextual
                             )
 
                             SaveIndicatorBadge(
@@ -397,7 +410,8 @@ private fun GameSessionScreen(defaultHeroName: String) {
                                     onLiveAbilityActivate = { element, gesture ->
                                         viewModel.triggerLiveAbility(element, gesture)
                                     },
-                                    inputEnabled = activeModal == null
+                                    inputEnabled = activeModal == null,
+                                    onContextualInteract = viewModel::interactWithContextual
                                 )
 
                                 if (activeModal != null) {
@@ -419,6 +433,96 @@ private fun GameSessionScreen(defaultHeroName: String) {
                                         onUpdateVibrationEnabled = viewModel::updateVibrationEnabled,
                                         onReturnToTitle = viewModel::returnToTitleFromTraining,
                                         onDismiss = viewModel::dismissModal
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    AppScreenMode.WORLD_PREVIEW -> {
+                        if (DebugToolsHost.isAvailable) {
+                            val frame = worldFrame
+                            if (frame != null) {
+                                val visualCache = rememberVisualAssetCache()
+                                val viewportStats = remember { ViewportObstacleStats() }
+                                var debugVisualCacheStats by remember(visualCache) {
+                                    mutableStateOf(VisualCacheStats(maxBytes = visualCache.maxBytes))
+                                }
+                                WorldCanvas(
+                                    frame = frame,
+                                    textScaleFactor = userSettings.textScale.multiplier,
+                                    onTapWorld = viewModel::onWorldTapped,
+                                    characterPresentationMode = debugCharacterPresentationMode,
+                                    hoodAppearance = debugHoodAppearance,
+                                    visualCache = visualCache,
+                                    resolveZoneById = viewModel::zoneById,
+                                    allowCharacterSpriteOutsideTraining = true,
+                                    characterSpriteDisplaySize = debugSpriteDisplaySize,
+                                    viewportObstacleStats = viewportStats
+                                )
+                                val inputAllowed = activeModal == null &&
+                                    previewAdventureUiState?.isSimulationFrozen != true
+                                GameHud(
+                                    frame = frame,
+                                    textScaleFactor = userSettings.textScale.multiplier,
+                                    onMoveInput = viewModel::setMoveInput,
+                                    onSelectElement = viewModel::selectElement,
+                                    onInteract = viewModel::interactWithNearby,
+                                    onOpenMenu = {
+                                        viewModel.refreshFrameTimingSnapshot()
+                                        debugVisualCacheStats = visualCache.stats()
+                                        viewModel.openMenu()
+                                    },
+                                    combatLoadout = frame.effectiveLiveCombatLoadout,
+                                    neutralGesturePreviewEnabled = false,
+                                    liveElements = frame.effectiveLiveElements,
+                                    onLiveAbilityActivate = { element, gesture ->
+                                        inputAllowed && viewModel.triggerLiveAbility(element, gesture)
+                                    },
+                                    inputEnabled = inputAllowed,
+                                    onContextualInteract = viewModel::interactWithContextual
+                                )
+
+                                if (activeModal != null) {
+                                    DebugToolsHost.WorldPreviewMenuOverlay(
+                                        frame = frame,
+                                        viewModel = viewModel,
+                                        userSettings = userSettings,
+                                        frameTimingSnapshot = frameTimingSnapshot,
+                                        visualCache = visualCache,
+                                        visualCacheStats = debugVisualCacheStats,
+                                        viewportObstacleStats = viewportStats,
+                                        activePhase = worldPreviewPhase,
+                                        characterPresentationMode = debugCharacterPresentationMode,
+                                        spriteDisplaySize = debugSpriteDisplaySize,
+                                        onSelectPhase = viewModel::setWorldPreviewPhase,
+                                        onSelectCharacterPresentationMode = { debugCharacterPresentationMode = it },
+                                        onSelectSpriteDisplaySize = { debugSpriteDisplaySize = it },
+                                        onUpdateCacheStats = { debugVisualCacheStats = it },
+                                        onResetPreview = { viewModel.resetWorldPreview() },
+                                        onStartOpeningPreview = {
+                                            DebugToolsHost.buildWorldPreviewLaunchConfig(context)?.let { cfg ->
+                                                viewModel.launchWorldPreview(cfg, startInTown = false)
+                                            }
+                                        },
+                                        onStartTownPreview = {
+                                            DebugToolsHost.buildWorldPreviewLaunchConfig(context)?.let { cfg ->
+                                                viewModel.launchWorldPreview(cfg, startInTown = true)
+                                            }
+                                        },
+                                        onUpdateSfxVolume = viewModel::updateSfxVolume,
+                                        onUpdateTextScale = viewModel::updateTextScale,
+                                        onUpdateKitingAutoAim = viewModel::updateKitingAutoAim,
+                                        onUpdateVibrationEnabled = viewModel::updateVibrationEnabled,
+                                        onReturnToTitle = viewModel::returnToTitleFromWorldPreview,
+                                        onDismiss = viewModel::dismissModal
+                                    )
+                                }
+
+                                if (previewAdventureUiState?.isExplicitResumeRequired == true) {
+                                    ExplicitResumeOverlay(
+                                        onResume = viewModel::confirmExplicitWorldPreviewResume,
+                                        textScaleFactor = userSettings.textScale.multiplier
                                     )
                                 }
                             }

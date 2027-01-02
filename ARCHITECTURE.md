@@ -1,6 +1,6 @@
 # Veiled Compass — Architecture Guide
 
-This document describes the **post-Gate B1.2** architecture of Veiled Compass, including generalized production room resolution, transitions, encounter runtime, modularized environmental interactions, geometric fallback presentation, the isolated Environmental Practice arena, and strict debug/release isolation.
+This document describes the **post-Gate B1.8.1** architecture of Veiled Compass, including generalized production room resolution, room-scoped enemy placements, deterministic checkpoint/visit transitions, single-source level-up healing and events, smooth simulation-driven character XP animations (`CharacterXpAnimator`), replay-safe partial reward collection, destination-based boulder settlement puzzles with optional smooth settling (`boulderSettleDurationSec`), `PressurePlateMode` (`CONSTANT_PRESSURE` / `TOGGLE`), `ContextualInteractionResolver`, transition-driven environmental audio hooks, geometric fallback presentation, the isolated Environmental Practice arena, buffered playtime / deduplicated safety UI emissions, zero-allocation terrain permission checks, and strict debug/release isolation.
 
 ---
 
@@ -16,7 +16,7 @@ This document describes the **post-Gate B1.2** architecture of Veiled Compass, i
 │   │       ├── 2.json                    # Historical v2 schema (campaigns + adventures)
 │   │       └── 3.json                    # Current v3 schema (adventures only)
 │   └── src/
-│       ├── main/                         # Production code (69 .kt files, 26,173 lines)
+│       ├── main/                         # Production code (72 .kt files, 30,616 lines)
 │       │   ├── java/com/example/
 │       │   │   ├── MainActivity.kt       # Edge-to-edge host, lifecycle hooks, root Compose screen
 │       │   │   ├── audio/                # HapticFeedbackManager, SoundFxManager
@@ -34,7 +34,7 @@ This document describes the **post-Gate B1.2** architecture of Veiled Compass, i
 │       │   │   │   │                     # TrainingEnemyUpdater, KnockbackSystem, Damage math
 │       │   │   │   ├── content/          # Reusable Moshi JSON loaders & validators (Zone, Enemy, Dialogue)
 │       │   │   │   ├── environment/      # EnvironmentModels, EnvironmentSystem coordinator, EnvironmentPushing,
-│       │   │   │   │                     # EnvironmentBallistics, EnvironmentPuzzleAndRewards
+│       │   │   │   │                     # EnvironmentBallistics, EnvironmentPuzzleAndRewards, ContextualInteractionResolver
 │       │   │   │   ├── equipment/        # EquipmentLoadout, weapon modifiers, change permissions
 │       │   │   │   ├── movement/         # CollisionSystem (circle-vs-walkable-rect & obstacle resolution)
 │       │   │   │   └── progression/      # ExperienceCurve, ProgressionTrack, CharacterTraining,
@@ -44,21 +44,22 @@ This document describes the **post-Gate B1.2** architecture of Veiled Compass, i
 │       │       │   ├── TitleScreen.kt    # Continue / New Adventure / Settings / Debug Tools entry
 │       │       │   ├── AdventureOverlays.kt / AdventureSaveUi.kt / SettingsControls.kt
 │       │       │   ├── GameHud.kt        # Live combat pyramid pad, status bars, banners
-│       │       │   ├── VirtualJoystick.kt / VerticalStatusBar.kt / CombatPadConfig.kt
+│       │       │   ├── VirtualJoystick.kt / VerticalStatusBar.kt / CharacterXpAnimator.kt / CombatPadConfig.kt
 │       │       │   ├── WorldCanvas.kt    # Camera transform, floor/obstacle/entity/effect rendering
 │       │       │   ├── rendering/        # VisualAssetSystem, CharacterSpriteSystem, ViewportCulling, EnvironmentRenderer
 │       │       │   └── theme/            # Color, Theme, Type
 │       │   └── res/                      # Drawables (adaptive icon + tmp_* rendering proof sheets), XML values
-│       ├── debug/                        # Debug-only tools (4 .kt files, 1,741 lines)
+│       ├── debug/                        # Debug-only tools (5 .kt files, 2,314 lines)
 │       │   └── java/com/example/ui/
 │       │       ├── DebugToolsHost.kt     # Developer Tools dialog, Training Grounds menu, proof host
 │       │       ├── DebugAdventureProof.kt# Isolated file-backed DB save/recovery proof overlay
 │       │       ├── DebugDiagnosticsCards.kt
-│       │       └── DebugTrainingSelectorCard.kt
-│       ├── release/                      # Release no-op boundary (1 .kt file, 56 lines)
+│       │       ├── DebugTrainingSelectorCard.kt
+│       │       └── WorldPreviewSupport.kt# Isolated World Preview loader & in-memory repository
+│       ├── release/                      # Release no-op boundary (1 .kt file, 87 lines)
 │       │   └── java/com/example/ui/
 │       │       └── DebugToolsHost.kt     # No-op stubs (isAvailable = false)
-│       └── test/                         # Local JVM + Robolectric suites (52 .kt files, 495 tests)
+│       └── test/                         # Local JVM + Robolectric suites (61 .kt files, 26,698 lines)
 ```
 
 ---
@@ -95,7 +96,7 @@ This document describes the **post-Gate B1.2** architecture of Veiled Compass, i
    - **Production Adventure** uses explicit `EngineSessionMode.ADVENTURE`, resolving any saved room and entrance through `ZoneRegistry` via **`ProductionAdventureRoomResolver`** (no `13.1.01`-only check). Unavailable or invalid saved rooms/entrances fail safely without overwriting persisted data. It restores exact `actualHp` without auto-healing, spawns non-defeated placements with stable `placementId` via **`ProductionEncounterRuntime`**, emits `EngineEvent.ZoneChanged` for transition autosaving (`AdventureSessionController.enterRoom()`), attributes damage via `EnemyDamageLedger`, grants XP/training once per placement, uses `AdventureSessionController.resolveDefeat(...)` instead of training auto-reset, and strictly rejects synthetic debug equipment.
    - **Training Grounds** uses explicit `EngineSessionMode.TRAINING`, entering `DebugTrainingRoom` (`DEBUG_TRAINING`, `exits = emptyList()`) via `enterStandaloneTrainingGrounds()` without creating, reading, or mutating any production adventure record.
 4. **Safety Snapshot & Tick Efficiency:** `GameViewModel` reuses the single `GameWorldFrame` returned by `activeEng.snapshot()` each tick to update `AdventureSessionController.updateSafetyContext(...)` with authoritative `isEncounterLocked`, `isEncounterWaveLocked`, `isDefeatPending`, `pendingWallRecoverySec`, committed-attack, displacement, and hostile-enemy flags.
-5. **Environmental Interaction Flow & Rendering:** `EnvironmentSystem` (530 lines) acts as a slim runtime coordinator delegating to `EnvironmentPushing` (terrain permissions, cardinal snapping with joystick forgiveness, configurable `0.15s` sustained contact delay with continuous no-repeat pushing, and cooldown-gated blocked feedback), `EnvironmentBallistics` (swept quadratic ease-out launched-boulder impacts `v = (2D/T) * sqrt(1 - d/D)`, one-hit-per-launch enforcement, size-category rules, breakable smashing, and projectile queries), and `EnvironmentPuzzleAndRewards` (plate occupancy, simultaneous continuous puzzle completion, reveal, and atomic/partial Aes pickup lifecycles). `EnvironmentRenderer` renders geometric fallbacks for water, bridges, restricted terrain, raised/depressed plates, boulders, breakables, and animated white sparkling rewards outside `WorldCanvas.kt` with zero draw-loop allocations. `TrainingEncounter.ENVIRONMENTAL_PRACTICE` provides an isolated debug arena inside `DEBUG_TRAINING` (with toggleable optional hostile Common Rat and zero production save writes).
+5. **Environmental Interaction Flow & Rendering:** `EnvironmentSystem` (610 lines) acts as a slim runtime coordinator delegating to `EnvironmentPushing` (437 lines — terrain permissions, cardinal snapping with joystick forgiveness, configurable `0.15s` sustained contact delay, analog joystick magnitude scaling up to `0.35f` max speed factor, frame-rate-independent analytical `0.15s` acceleration ramp with immediate reset/stop on release, and cooldown-gated blocked feedback), `EnvironmentBallistics` (300 lines — swept quadratic ease-out launched-boulder impacts `v = (2D/T) * sqrt(1 - d/D)`, one-hit-per-launch enforcement, size-category rules where launched `MEDIUM` boulders pass through `SMALL` and **defeated** `MEDIUM+` creatures while stopping on **surviving** `MEDIUM+` creatures, breakable smashing, and projectile queries), `EnvironmentPuzzleAndRewards` (226 lines — plate occupancy, simultaneous continuous puzzle completion, reveal, line-of-sight/range-validated explicit pickup, and atomic/partial Aes pickup lifecycles), and `ContextualInteractionResolver` (325 lines — zero-allocation reusable target selection for `PICK_UP`, `TALK`, `READ`, `OPEN`, `RING`, `EXAMINE` with facing preference, hysteresis stability, range/LOS checks, duplicate pickup prevention, and bell ring cooldown deduplication). Transition-driven `EngineEvent.EnvironmentalAudioTriggered` hooks emit `BOULDER_MOVE_STARTED` / `BOULDER_MOVE_STOPPED` (plus `isAnyBoulderMoving()` state hook for future grinding SFX), cooldown-gated `BOULDER_BLOCKED`, `BRANCH_DESTROYED`, `PLATE_ACTIVATED` / `PLATE_RELEASED`, `REWARD_COLLECTED`, and `BELL_RUNG` (paired with synthesized `GameSoundEffect.BELL_CHIME` in `SoundFxManager`). Rewards are never auto-collected on tick; nearby eligible sparkles expose a generic `"Pick Up"` `ContextualInteractTarget` (no reward identity/amount leaked) rendered via a solid burnished-gold `178dp × 48dp` contextual button with bold dark charcoal text anchored `6dp` below the pyramid pad inside the existing `54dp` clearance. `GameViewModel` syncs `GameEngine.activeAdventurePermanent` immediately after breakable reveal, puzzle completion, reward collection, and transition commits so backtracking restores authoritative state. `EnvironmentRenderer` (553 lines) renders geometric fallbacks for water, bridges, restricted terrain, raised/depressed plates, boulders, breakables, animated white sparkling rewards, and temporary Gate B1.3 synthetic sign/bell/observer fixtures outside `WorldCanvas.kt` with zero draw-loop allocations. `TrainingEncounter.ENVIRONMENTAL_PRACTICE` extends water to both arena walls (`x = 80..382`, `478..780`), uses a `SizeCategory.MEDIUM` boulder (`96×96` visual, `48f` radius) at `y = 370f`, and places overlapping synthetic `DEBUG_ENV_SIGN` (`READ`), `DEBUG_ENV_BELL` (`RING`), and `DEBUG_ENV_OBSERVER` (`TALK`) fixtures clear of spawn/water/plates with zero production save writes.
 
 ---
 
@@ -146,16 +147,25 @@ This document describes the **post-Gate B1.2** architecture of Veiled Compass, i
 1. **`GameEngine` coordinates systems; it should not accumulate every subsystem inline.** Prefer extracting focused modules (as done for `ProjectileSystem`, `TrainingEnemyUpdater`, and `GameEngineModels`).
 2. **Data-driven JSON first.** Keep reusable Moshi loaders and strict validators for rooms, enemies, and dialogue rather than hardcoding large catalogs in Kotlin.
 3. **Strict debug/release isolation.** Developer tools, diagnostic cards, synthetic gear, and proof databases belong strictly under `src/debug/`, behind the no-op `src/release/` boundary.
-4. **Review files over 1,000 lines for modularization.** Current files exceeding 1,000 lines (flagged for incremental decomposition in future gates):
-   - `app/src/main/java/com/example/game/GameEngine.kt` (2,725 lines — +29 vs B1.1's 2,696)
-   - `app/src/main/java/com/example/ui/WorldCanvas.kt` (1,615 lines — +39 vs B1.1's 1,576; `EnvironmentRenderer.kt` extracted separately)
-   - `app/src/main/java/com/example/game/adventure/AdventureSession.kt` (1,356 lines — unchanged)
-   - `app/src/main/java/com/example/game/content/ZoneContentLoader.kt` (1,059 lines)
-   - `app/src/main/java/com/example/ui/GameHud.kt` (1,003 lines)
-   - Note: `EnvironmentSystem.kt` was decomposed in Gate B1.2 from **1,236 → 530 lines** (`EnvironmentPushing.kt` 395, `EnvironmentBallistics.kt` 294, `EnvironmentPuzzleAndRewards.kt` 168).
+4. **Review files over 1,000 lines for modularization.** Current files exceeding 1,000 lines (as of **Gate B1.8.1** — 61 suites / 565 passing tests, 72 main Kotlin files / 30,616 lines, 5 debug files / 2,314 lines, 1 release file / 87 lines, 61 test files / 26,698 lines, debug APK 19,514,074 bytes):
+   - `app/src/main/java/com/example/game/GameEngine.kt` (2,854 lines; +19 vs B1.8's 2,835 — forwarded `dt` to `environmentSystem.updatePlatesAndPuzzles(...)`, tracked `adventureCharacterLevel` / `GameWorldFrame.characterLevel` defaulting to `ExperienceCurve.CHARACTER_START_LEVEL = 0`, and emitted `xpLevelUpEventId` + `"Level Up! Lv. $nextLevel"` notice from authoritative `handleProductionEnemyDefeated` level deltas)
+   - `app/src/main/java/com/example/ui/WorldCanvas.kt` (unchanged vs B1.8)
+   - `app/src/main/java/com/example/game/adventure/AdventureSession.kt` (1,542 lines; +35 vs B1.8's 1,507 — buffered sub-second `pendingPlaytimeMs` flushed at `>= 1,000 ms` and before saves/transitions/pause/suspend/dialogue/defeats, and deduplicated unchanged `updateSafetyContext(...)` `_uiState` updates)
+   - `app/src/main/java/com/example/game/content/ZoneContentLoader.kt` (unchanged vs B1.8)
+   - `app/src/main/java/com/example/ui/GameViewModel.kt` (1,268 lines; unchanged vs B1.8)
+   - `app/src/main/java/com/example/ui/GameHud.kt` (passed `characterLevel`, `simulationElapsedSec`, and `xpAnimationResetKey` to `VerticalStatusBar`)
 5. **Preserve save compatibility.** Never use destructive Room migrations; add explicit `Migration(n, n+1)` classes, export schemas, and verify on-disk upgrades in Robolectric tests.
 6. **Preserve simulation & control parity.** Do not alter combat timing, hitboxes, dt clamping (`0.05f`), effectiveness cycle (`Water > Fire > Air > Earth > Water`), or touch-target accessibility (`>= 48.dp`) without explicit design approval.
 7. **Keep code readable, modular, and teachable.**
+8. **Data-driven environmental schema & scalability.** See `/CONTENT_FORMAT.md` for optional `environment` JSON blocks, `RoomScopedIds` (`roomId:localId` with legacy unscoped read compatibility), declarative `PhaseAvailability`, and `ZoneValidationWarning` geometric fallbacks. Large-room scalability baseline (75×49 cells = 3,600×2,352 world units) is covered by `GateB16LargeRoomScalabilityTest`.
+9. **Temporary World Preview boundary (Gate B1.7 / B1.8 / B1.8.1).** Debug-only playable World Preview (`PREVIEW.OP_1`..`PREVIEW.OP_5`, `PREVIEW.TOWN`) lives strictly in `app/src/debug/assets/world_preview.json`, `app/src/debug/java/com/example/ui/WorldPreviewSupport.kt`, and `app/src/debug/java/com/example/ui/DebugToolsHost.kt` (mirrored as no-ops in `src/release/`). Production uses only reusable hooks: `ObstacleRect.phaseCondition`, `CollisionSystem.findNearestUnblockedPosition(...)`, `WildlifeCritterDef`/`WildlifeCritterState` + `EngineEvent.RewardRevealed`, `CharacterSpriteSheetSpec.resolveFrame` display-box overrides (aspect ratio & foot anchor preserved; `allowOutsideTraining = false` default), `ViewportObstacleStats`, and `WorldPreviewLaunchConfig`. Ephemeral session state uses `InMemoryPreviewAdventureRepository` (isolated from production Room saves, Save Diagnostics, and Training Grounds). Removing the preview requires deleting only the debug asset/support files and no-op release stubs.
+10. **Gate B1.8 / B1.8.1 Reusable Environmental, Progression & Responsiveness Contracts.**
+    - **Destination boulder puzzles & smooth auto-settlement:** `PuzzleDef.requiredBoulderPositions`, `boulderDestinationTolerance` (global default `16f`), and optional `boulderSettleDurationSec` (global default `0f` for instant snap) complete once when boulders enter tolerance, immediately mark completion & lock (`MovableBoulderState.isSettled = true`), emit a single `BOULDER_SETTLED` (`GameSoundEffect.BOULDER_SETTLE`) + `PuzzleCompleted`, and attach `SettlingBoulder` when `boulderSettleDurationSec > 0f`. Active settling honors walkable/obstacle/terrain/prop collisions (no tunneling) and separates overlapping players safely (no trapping). In `world_preview.json`, only `pz_op2_north` and `pz_op2_south` set `boulderDestinationTolerance = 76` and `boulderSettleDurationSec = 0.30`.
+    - **Pressure plate modes:** `PressurePlateMode.CONSTANT_PRESSURE` (default) vs `TOGGLE` (flips only on empty→occupied transition; never repeats while occupied). Runtime plate activation is decoupled from permanent puzzle completion. Transition audio emits `PLATE_ACTIVATED`/`PLATE_RELEASED` (`GameSoundEffect.STONE_CLICK`).
+    - **Visit continuity & explicit retry checkpoints:** `ProductionAdventureRoomResolver.resolveVisitTransition(...)` is the single authority for dungeon visit persistence, defeat resets, and hometown arrival flagging. `resolveRetryCheckpointResume(...)` prefers explicit validated `retryCheckpointRoomId` / `retryCheckpointEntranceId`, then deterministic `checkpointId` matching sorted by `id`.
+    - **Room-scoped enemy placements:** `EnemySpawn.resolvedPlacementId(zoneId, index)` scopes explicit IDs as `roomId:localId` via `RoomScopedIds` while keeping legacy unscoped read compatibility in `ProductionEncounterRuntime.spawnEnemiesForRoom` and `GameViewModel.sectionOrdinaryPlacements`.
+    - **Single authoritative level-up healing, events & animated XP presentation:** `EngineEvent.ProductionEnemyDefeated.resolvedPermanentState` prevents duplicate level-up healing between `GameEngine` and `GameViewModel`. `handleProductionEnemyDefeated` emits `xpLevelUpEventId` and `levelUpNoticeText = "Level Up! Lv. $nextLevel"` (3.00s) from resolved level deltas (`ExperienceCurve.MIN_LEVEL = 0..50`). `CharacterXpAnimator.kt` (291 lines) drives `VerticalStatusBar` outside `GameEngine` from monotonic `simulationElapsedSec` deltas (`0.30s` delay, `0.80s` ordinary fill, `0.90s` level-up fill, `0.50s` gold max glow/burst, `0.60s` carryover, `3.00s` notice), coalescing consecutive rewards without resetting delay, snapping silently on init/restore/reset, and freezing on pause/background. `VerticalStatusBar` renders burnished-gold `Lv. X` directly beneath the track without shifting controls.
+    - **Preview tick responsiveness:** `AdventureSessionController.tickPlaytime(...)` buffers sub-second increments (`PLAYTIME_UI_FLUSH_INTERVAL_MS = 1_000L`) and flushes exact ms on saves, room transitions, defeats, pause, suspension, dialogue, and title return; `updateSafetyContext(...)` skips `_uiState.update` when eligibility booleans are unchanged. `EnvironmentPushing.isTerrainPermitted(...)` skips non-restricting regions (e.g., `ALL_ALLOWED`) and checks point/circle overlaps inline with zero heap allocations.
 
 ---
 

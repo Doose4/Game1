@@ -40,19 +40,35 @@ class EnvironmentSystem(
             sourceEnemyId: Int?,
             events: MutableList<EngineEvent>
         )
+
+        fun isPlayerAlive(): Boolean = true
     }
 
     private val pushing = EnvironmentPushing(config)
     private val ballistics = EnvironmentBallistics(config, pushing)
 
     private var activeRoomId: String = ""
+    private var activePhases: Set<String> = emptySet()
+    private var allTerrainRegions: List<TerrainRegion> = emptyList()
     private var terrainRegions: List<TerrainRegion> = emptyList()
+    private val allBoulders: MutableList<MovableBoulderState> = mutableListOf()
     private val boulders: MutableList<MovableBoulderState> = mutableListOf()
+    private val allBreakables: MutableList<BreakableObjectState> = mutableListOf()
     private val breakables: MutableList<BreakableObjectState> = mutableListOf()
+    private val allPlates: MutableList<PressurePlateState> = mutableListOf()
     private val plates: MutableList<PressurePlateState> = mutableListOf()
     private val puzzlesById: MutableMap<String, PuzzleDef> = LinkedHashMap()
     private val completedPuzzleIds: MutableSet<String> = LinkedHashSet()
+    private val allRewards: MutableList<RewardRuntimeState> = mutableListOf()
     private val rewards: MutableList<RewardRuntimeState> = mutableListOf()
+    private val allWildlife: MutableList<WildlifeCritterState> = mutableListOf()
+    private val wildlife: MutableList<WildlifeCritterState> = mutableListOf()
+    private val activeMovingBoulders: MutableSet<String> = HashSet()
+    private val movedBouldersThisTick: MutableSet<String> = HashSet()
+    private val recordBoulderMoved: (String) -> Unit = { id -> movedBouldersThisTick.add(id) }
+    private val isBoulderTerrainPermitted: (Vec2, Float) -> Boolean = { pos, radius ->
+        pushing.isTerrainPermitted(terrainRegions, pos, radius, isBoulder = true)
+    }
 
     val hasActiveEnvironment: Boolean
         get() = terrainRegions.isNotEmpty() ||
@@ -60,33 +76,172 @@ class EnvironmentSystem(
             breakables.isNotEmpty() ||
             plates.isNotEmpty() ||
             puzzlesById.isNotEmpty() ||
-            rewards.isNotEmpty()
+            rewards.isNotEmpty() ||
+            wildlife.isNotEmpty()
 
+    fun currentRoomId(): String = activeRoomId
+    fun currentActivePhases(): Set<String> = activePhases
+    fun isPhaseActive(phaseCondition: String?): Boolean = PhaseAvailability.isActive(phaseCondition, activePhases)
+    fun scopedId(localId: String): String = RoomScopedIds.scope(activeRoomId, localId)
     fun currentBoulders(): List<MovableBoulderState> = boulders.toList()
     fun currentBreakables(): List<BreakableObjectState> = breakables.toList()
     fun currentPlates(): List<PressurePlateState> = plates.toList()
     fun currentRewards(): List<RewardRuntimeState> = rewards.toList()
+    internal fun currentRewardsView(): List<RewardRuntimeState> = rewards
+    fun currentWildlife(): List<WildlifeCritterState> = wildlife.toList()
     fun currentCompletedPuzzleIds(): Set<String> = completedPuzzleIds.toSet()
     fun currentTerrainRegions(): List<TerrainRegion> = terrainRegions
     fun activePushContactSec(): Float = pushing.activeContactSec
+    fun activePushAccelSec(): Float = pushing.activePushAccelSec
     fun isPushEngaged(): Boolean = pushing.isPushEngaged
+    fun isAnyBoulderMoving(): Boolean = activeMovingBoulders.isNotEmpty() || movedBouldersThisTick.isNotEmpty()
+    fun isBoulderMoving(id: String): Boolean = id in activeMovingBoulders || id in movedBouldersThisTick
+    fun clearPushContact() = pushing.clearContact()
+
+    /**
+     * Emits transition-driven [EnvironmentalAudioKind.BOULDER_MOVE_STARTED] and
+     * [EnvironmentalAudioKind.BOULDER_MOVE_STOPPED] events once per start/stop transition
+     * instead of spamming every frame.
+     */
+    fun flushBoulderMovementAudio(events: MutableList<EngineEvent>) {
+        for (id in movedBouldersThisTick) {
+            if (activeMovingBoulders.add(id)) {
+                events += EngineEvent.EnvironmentalAudioTriggered(
+                    kind = EnvironmentalAudioKind.BOULDER_MOVE_STARTED,
+                    objectId = id,
+                    isActive = true
+                )
+            }
+        }
+        if (activeMovingBoulders.isNotEmpty()) {
+            val iter = activeMovingBoulders.iterator()
+            while (iter.hasNext()) {
+                val id = iter.next()
+                if (id !in movedBouldersThisTick) {
+                    iter.remove()
+                    events += EngineEvent.EnvironmentalAudioTriggered(
+                        kind = EnvironmentalAudioKind.BOULDER_MOVE_STOPPED,
+                        objectId = id,
+                        isActive = false
+                    )
+                }
+            }
+        }
+        movedBouldersThisTick.clear()
+    }
+
+    /**
+     * Emits [EnvironmentalAudioKind.BOULDER_MOVE_STOPPED] for any boulder currently tracked as moving
+     * (used on pause, room exit, and reset so looping grinding audio hooks never stay stuck on).
+     */
+    fun stopAllBoulderMovementAudio(events: MutableList<EngineEvent>) {
+        val toStop = LinkedHashSet<String>()
+        toStop.addAll(activeMovingBoulders)
+        toStop.addAll(movedBouldersThisTick)
+        activeMovingBoulders.clear()
+        movedBouldersThisTick.clear()
+        for (id in toStop) {
+            events += EngineEvent.EnvironmentalAudioTriggered(
+                kind = EnvironmentalAudioKind.BOULDER_MOVE_STOPPED,
+                objectId = id,
+                isActive = false
+            )
+        }
+    }
+
+    /**
+     * Updates active declarative world phases and rebuilds active runtime views without
+     * losing state of temporarily inactive objects.
+     */
+    fun setActivePhases(phases: Set<String>, events: MutableList<EngineEvent>? = null) {
+        if (phases == activePhases) return
+        syncRuntimeListsBackToAll()
+        activePhases = phases.toSet()
+        rebuildActiveViewsFromAll()
+        if (activeMovingBoulders.isNotEmpty() || movedBouldersThisTick.isNotEmpty()) {
+            val activeIds = boulders.mapTo(HashSet(boulders.size)) { it.id }
+            val iter = activeMovingBoulders.iterator()
+            while (iter.hasNext()) {
+                val id = iter.next()
+                if (id !in activeIds) {
+                    iter.remove()
+                    events?.add(
+                        EngineEvent.EnvironmentalAudioTriggered(
+                            kind = EnvironmentalAudioKind.BOULDER_MOVE_STOPPED,
+                            objectId = id,
+                            isActive = false
+                        )
+                    )
+                }
+            }
+            movedBouldersThisTick.removeAll { it !in activeIds }
+        }
+        pushing.clearContact()
+    }
+
+    private fun syncRuntimeListsBackToAll() {
+        if (allBoulders.isNotEmpty() && boulders.isNotEmpty()) {
+            val byId = boulders.associateBy { it.id }
+            for (i in allBoulders.indices) byId[allBoulders[i].id]?.let { allBoulders[i] = it }
+        }
+        if (allBreakables.isNotEmpty() && breakables.isNotEmpty()) {
+            val byId = breakables.associateBy { it.id }
+            for (i in allBreakables.indices) byId[allBreakables[i].id]?.let { allBreakables[i] = it }
+        }
+        if (allPlates.isNotEmpty() && plates.isNotEmpty()) {
+            val byId = plates.associateBy { it.id }
+            for (i in allPlates.indices) byId[allPlates[i].id]?.let { allPlates[i] = it }
+        }
+        if (allRewards.isNotEmpty() && rewards.isNotEmpty()) {
+            val byId = rewards.associateBy { it.id }
+            for (i in allRewards.indices) byId[allRewards[i].id]?.let { allRewards[i] = it }
+        }
+        if (allWildlife.isNotEmpty() && wildlife.isNotEmpty()) {
+            val byId = wildlife.associateBy { it.id }
+            for (i in allWildlife.indices) byId[allWildlife[i].id]?.let { allWildlife[i] = it }
+        }
+    }
+
+    private fun rebuildActiveViewsFromAll() {
+        terrainRegions = allTerrainRegions.filter { isPhaseActive(it.phaseCondition) }
+        boulders.clear()
+        allBoulders.filterTo(boulders) { isPhaseActive(it.phaseCondition) }
+        breakables.clear()
+        allBreakables.filterTo(breakables) { isPhaseActive(it.phaseCondition) }
+        plates.clear()
+        allPlates.filterTo(plates) { isPhaseActive(it.phaseCondition) }
+        rewards.clear()
+        allRewards.filterTo(rewards) { isPhaseActive(it.phaseCondition) }
+        wildlife.clear()
+        allWildlife.filterTo(wildlife) { isPhaseActive(it.phaseCondition) }
+    }
 
     fun clear() {
         activeRoomId = ""
+        allTerrainRegions = emptyList()
         terrainRegions = emptyList()
+        allBoulders.clear()
         boulders.clear()
+        allBreakables.clear()
         breakables.clear()
+        allPlates.clear()
         plates.clear()
         puzzlesById.clear()
         completedPuzzleIds.clear()
+        allRewards.clear()
         rewards.clear()
+        allWildlife.clear()
+        wildlife.clear()
+        activeMovingBoulders.clear()
+        movedBouldersThisTick.clear()
         pushing.reset()
     }
 
     /**
      * Loads a room environment on room entry or re-entry.
      * Permanently completed puzzles retain their completion state and designated boulder positions;
-     * incomplete puzzles reset cleanly; rewards restore persistent lifecycle state.
+     * incomplete puzzles reset cleanly; rewards restore persistent lifecycle state (matching both
+     * room-scoped `roomId:localId` and legacy unscoped `localId`).
      */
     fun loadRoom(
         roomId: String,
@@ -94,44 +249,55 @@ class EnvironmentSystem(
         persistentCompletedPuzzleIds: Set<String> = emptySet(),
         persistentRevealedRewardIds: Set<String> = emptySet(),
         persistentCollectedRewardIds: Set<String> = emptySet(),
-        persistentRewardRemainingAesById: Map<String, Long> = emptyMap()
+        persistentRewardRemainingAesById: Map<String, Long> = emptyMap(),
+        activePhases: Set<String> = this.activePhases
     ) {
         clear()
         activeRoomId = roomId
-        terrainRegions = definition.terrainRegions.toList()
+        this.activePhases = activePhases.toSet()
+        allTerrainRegions = definition.terrainRegions.toList()
 
         for (puzzle in definition.puzzles) {
             puzzlesById[puzzle.id] = puzzle
-            if (puzzle.permanent && puzzle.id in persistentCompletedPuzzleIds) {
+            if (puzzle.permanent && RoomScopedIds.matches(puzzle.id, roomId, persistentCompletedPuzzleIds)) {
                 completedPuzzleIds += puzzle.id
             }
         }
 
         for (def in definition.boulders) {
-            val puzzleCompleted = def.puzzleId != null && def.puzzleId in completedPuzzleIds
-            val designatedPos = if (puzzleCompleted) {
-                puzzlesById[def.puzzleId]?.completedBoulderPositions?.get(def.id)
+            val matchingCompletedPuzzle = when {
+                def.puzzleId != null && def.puzzleId in completedPuzzleIds -> puzzlesById[def.puzzleId]
+                else -> puzzlesById.values.firstOrNull { pz ->
+                    pz.id in completedPuzzleIds && def.id in pz.completedBoulderPositions
+                }
+            }
+            val designatedPos = if (matchingCompletedPuzzle != null) {
+                matchingCompletedPuzzle.completedBoulderPositions[def.id]
                     ?: def.completedPos
+                    ?: def.completedPositions.firstOrNull()
                     ?: def.initialPos
             } else {
                 def.initialPos
             }
-            boulders += MovableBoulderState(
+            allBoulders += MovableBoulderState(
                 id = def.id,
                 position = designatedPos,
                 collisionRadius = def.collisionRadius,
                 sizeCategory = def.sizeCategory,
                 visualBounds = def.visualBounds,
                 puzzleId = def.puzzleId,
-                completedPos = def.completedPos
+                completedPos = def.completedPos ?: def.completedPositions.firstOrNull(),
+                phaseCondition = def.phaseCondition,
+                completedPositions = def.completedPositions,
+                isSettled = matchingCompletedPuzzle != null
             )
         }
 
         for (def in definition.rewards) {
-            val isCollected = def.id in persistentCollectedRewardIds
-            val remainingOverride = persistentRewardRemainingAesById[def.id]
+            val isCollected = RoomScopedIds.matches(def.id, roomId, persistentCollectedRewardIds)
+            val remainingOverride = RoomScopedIds.lookupRemainingAes(def.id, roomId, persistentRewardRemainingAesById)
             val isRevealedByPuzzle = def.revealedByPuzzleId != null && def.revealedByPuzzleId in completedPuzzleIds
-            val isRevealed = def.id in persistentRevealedRewardIds || isRevealedByPuzzle
+            val isRevealed = RoomScopedIds.matches(def.id, roomId, persistentRevealedRewardIds) || isRevealedByPuzzle
             val (lifecycle, remaining) = when {
                 isCollected -> RewardLifecycleState.COLLECTED to 0L
                 remainingOverride != null && remainingOverride <= 0L -> RewardLifecycleState.COLLECTED to 0L
@@ -140,7 +306,7 @@ class EnvironmentSystem(
                 isRevealed || !def.startsHidden -> RewardLifecycleState.REVEALED to def.aesAmount
                 else -> RewardLifecycleState.HIDDEN to def.aesAmount
             }
-            rewards += RewardRuntimeState(
+            allRewards += RewardRuntimeState(
                 id = def.id,
                 position = def.position,
                 radius = def.radius,
@@ -149,15 +315,16 @@ class EnvironmentSystem(
                 totalAes = def.aesAmount,
                 remainingAes = remaining,
                 revealedByBreakableId = def.revealedByBreakableId,
-                revealedByPuzzleId = def.revealedByPuzzleId
+                revealedByPuzzleId = def.revealedByPuzzleId,
+                phaseCondition = def.phaseCondition
             )
         }
 
         for (def in definition.breakables) {
-            val linkedReward = def.revealedRewardId?.let { rid -> rewards.firstOrNull { it.id == rid } }
+            val linkedReward = def.revealedRewardId?.let { rid -> allRewards.firstOrNull { it.id == rid } }
             val destroyedByReward = linkedReward != null && linkedReward.lifecycle != RewardLifecycleState.HIDDEN
             val destroyedByPuzzle = def.puzzleId != null && def.puzzleId in completedPuzzleIds
-            breakables += BreakableObjectState(
+            allBreakables += BreakableObjectState(
                 id = def.id,
                 kind = def.kind,
                 position = def.position,
@@ -166,13 +333,14 @@ class EnvironmentSystem(
                 visualBounds = def.visualBounds,
                 destroyed = destroyedByReward || destroyedByPuzzle,
                 revealedRewardId = def.revealedRewardId,
-                puzzleId = def.puzzleId
+                puzzleId = def.puzzleId,
+                phaseCondition = def.phaseCondition
             )
         }
 
         for (def in definition.plates) {
             val isCompleted = def.puzzleId != null && def.puzzleId in completedPuzzleIds
-            plates += PressurePlateState(
+            allPlates += PressurePlateState(
                 id = def.id,
                 position = def.position,
                 radius = def.radius,
@@ -181,32 +349,61 @@ class EnvironmentSystem(
                 allowPlayer = def.allowPlayer,
                 allowEnemy = def.allowEnemy,
                 allowBoulder = def.allowBoulder,
-                isPressed = isCompleted
+                isPressed = isCompleted,
+                phaseCondition = def.phaseCondition,
+                activationMode = def.activationMode
             )
         }
+
+        for (def in definition.wildlife) {
+            val rewardAlreadyRevealed = def.revealedRewardId != null && (
+                RoomScopedIds.matches(def.revealedRewardId, roomId, persistentRevealedRewardIds) ||
+                    RoomScopedIds.matches(def.revealedRewardId, roomId, persistentCollectedRewardIds)
+                )
+            allWildlife += WildlifeCritterState(
+                id = def.id,
+                kind = def.kind,
+                position = def.initialPos,
+                triggerRadius = def.triggerRadius,
+                fleeSpeed = def.fleeSpeed,
+                escapeWaypoints = def.escapeWaypoints,
+                isTriggered = rewardAlreadyRevealed,
+                isGone = rewardAlreadyRevealed,
+                revealedRewardId = def.revealedRewardId,
+                phaseCondition = def.phaseCondition
+            )
+        }
+
+        rebuildActiveViewsFromAll()
     }
 
-    fun captureActiveSnapshot(): ActiveEnvironmentSnapshot = ActiveEnvironmentSnapshot(
-        roomId = activeRoomId,
-        boulders = boulders.toList(),
-        breakables = breakables.toList(),
-        plates = plates.toList(),
-        completedPuzzleIds = completedPuzzleIds.toSet(),
-        rewards = rewards.toList()
-    )
+    fun captureActiveSnapshot(): ActiveEnvironmentSnapshot {
+        syncRuntimeListsBackToAll()
+        return ActiveEnvironmentSnapshot(
+            roomId = activeRoomId,
+            boulders = allBoulders.toList(),
+            breakables = allBreakables.toList(),
+            plates = allPlates.toList(),
+            completedPuzzleIds = completedPuzzleIds.toSet(),
+            rewards = allRewards.toList()
+        )
+    }
 
     fun restoreActiveSnapshot(snapshot: ActiveEnvironmentSnapshot) {
         activeRoomId = snapshot.roomId
-        boulders.clear()
-        boulders.addAll(snapshot.boulders)
-        breakables.clear()
-        breakables.addAll(snapshot.breakables)
-        plates.clear()
-        plates.addAll(snapshot.plates)
+        allBoulders.clear()
+        allBoulders.addAll(snapshot.boulders)
+        allBreakables.clear()
+        allBreakables.addAll(snapshot.breakables)
+        allPlates.clear()
+        allPlates.addAll(snapshot.plates)
         completedPuzzleIds.clear()
         completedPuzzleIds.addAll(snapshot.completedPuzzleIds)
-        rewards.clear()
-        rewards.addAll(snapshot.rewards)
+        allRewards.clear()
+        allRewards.addAll(snapshot.rewards)
+        rebuildActiveViewsFromAll()
+        activeMovingBoulders.clear()
+        movedBouldersThisTick.clear()
         pushing.clearContact()
     }
 
@@ -257,7 +454,8 @@ class EnvironmentSystem(
             boulders = boulders,
             breakables = breakables,
             enemies = enemies,
-            events = events
+            events = events,
+            onBoulderMoved = recordBoulderMoved
         )
     }
 
@@ -307,6 +505,7 @@ class EnvironmentSystem(
         val totalDistance = config.resolveLaunchDistance(appliedKnockback)
         if (totalDistance <= 0f) return false
         val boulder = boulders[idx]
+        if (boulder.isSettled) return false
         boulders[idx] = boulder.copy(
             activeLaunch = LaunchedBoulder(
                 direction = direction.normalized(),
@@ -460,7 +659,8 @@ class EnvironmentSystem(
             enemies = enemies,
             callbacks = callbacks,
             onDestroyBreakable = ::destroyBreakableAt,
-            events = events
+            events = events,
+            onBoulderMoved = recordBoulderMoved
         )
     }
 
@@ -468,7 +668,11 @@ class EnvironmentSystem(
         playerPos: Vec2,
         playerRadius: Float,
         enemies: List<EnemyEntity>,
-        events: MutableList<EngineEvent>
+        events: MutableList<EngineEvent>,
+        walkableRects: List<RoomRect> = emptyList(),
+        obstacles: List<ObstacleRect> = emptyList(),
+        onPlayerUnstuck: ((Vec2) -> Unit)? = null,
+        dt: Float = 0f
     ) {
         EnvironmentPuzzleAndRewards.updatePlatesAndPuzzles(
             plates = plates,
@@ -479,8 +683,84 @@ class EnvironmentSystem(
             playerRadius = playerRadius,
             enemies = enemies,
             rewards = rewards,
-            events = events
+            activePhases = activePhases,
+            events = events,
+            walkableRects = walkableRects,
+            obstacles = obstacles,
+            onBoulderSettled = { pushing.clearContact() },
+            onPlayerUnstuck = onPlayerUnstuck,
+            dt = dt,
+            terrainRegions = terrainRegions,
+            breakables = breakables,
+            isTerrainPermitted = isBoulderTerrainPermitted
         )
+    }
+
+    /**
+     * Advances untargetable fleeing wildlife critters along predetermined waypoints.
+     * Immediately reveals any linked reward upon approach trigger; immune to attacks/displacement.
+     */
+    fun updateWildlife(
+        playerPos: Vec2,
+        dt: Float,
+        events: MutableList<EngineEvent>
+    ) {
+        if (wildlife.isEmpty() || dt <= 0f) return
+        for (i in wildlife.indices) {
+            var critter = wildlife[i]
+            if (critter.isGone) continue
+            if (!critter.isTriggered) {
+                if (playerPos.distanceTo(critter.position) <= critter.triggerRadius) {
+                    val revealedId = critter.revealedRewardId
+                    if (revealedId != null) {
+                        val didReveal = EnvironmentPuzzleAndRewards.revealReward(rewards, revealedId)
+                        if (didReveal) {
+                            events += EngineEvent.RewardRevealed(rewardId = revealedId)
+                        }
+                    }
+                    val firstTarget = critter.escapeWaypoints.firstOrNull()
+                    val facing = if (firstTarget != null) {
+                        (firstTarget - critter.position).normalized()
+                    } else {
+                        critter.facing
+                    }
+                    critter = critter.copy(
+                        isTriggered = true,
+                        isGone = critter.escapeWaypoints.isEmpty(),
+                        facing = facing
+                    )
+                }
+            }
+            if (critter.isTriggered && !critter.isGone) {
+                var remainingMove = critter.fleeSpeed * dt
+                var pos = critter.position
+                var wpIndex = critter.currentWaypointIndex
+                var facing = critter.facing
+                while (remainingMove > 0f && wpIndex < critter.escapeWaypoints.size) {
+                    val target = critter.escapeWaypoints[wpIndex]
+                    val delta = target - pos
+                    val dist = delta.length()
+                    if (dist <= remainingMove + 0.5f) {
+                        pos = target
+                        remainingMove = (remainingMove - dist).coerceAtLeast(0f)
+                        if (dist > 0.01f) facing = delta.normalized()
+                        wpIndex++
+                    } else {
+                        facing = delta.normalized()
+                        pos = pos + facing * remainingMove
+                        remainingMove = 0f
+                    }
+                }
+                val done = wpIndex >= critter.escapeWaypoints.size
+                critter = critter.copy(
+                    position = pos,
+                    facing = facing,
+                    currentWaypointIndex = wpIndex,
+                    isGone = done
+                )
+            }
+            wildlife[i] = critter
+        }
     }
 
     fun revealReward(rewardId: String): Boolean =
@@ -496,6 +776,34 @@ class EnvironmentSystem(
         maxAmount: Long,
         events: MutableList<EngineEvent>? = null
     ): RewardPickupResult? = EnvironmentPuzzleAndRewards.collectRewardPartial(rewards, rewardId, maxAmount, events)
+
+    fun findNearbyEligibleReward(
+        playerPos: Vec2,
+        playerRadius: Float,
+        obstacles: List<ObstacleRect>
+    ): RewardRuntimeState? = EnvironmentPuzzleAndRewards.findNearbyEligibleReward(
+        rewards = rewards,
+        playerPos = playerPos,
+        playerRadius = playerRadius,
+        obstacles = obstacles
+    )
+
+    fun collectRewardById(
+        rewardId: String,
+        playerPos: Vec2,
+        playerRadius: Float,
+        obstacles: List<ObstacleRect>,
+        events: MutableList<EngineEvent>? = null,
+        margin: Float = EnvironmentPuzzleAndRewards.DEFAULT_REWARD_INTERACT_MARGIN
+    ): RewardPickupResult? = EnvironmentPuzzleAndRewards.collectRewardById(
+        rewards = rewards,
+        rewardId = rewardId,
+        playerPos = playerPos,
+        playerRadius = playerRadius,
+        obstacles = obstacles,
+        events = events,
+        margin = margin
+    )
 
     fun collectNearbyRewards(
         playerPos: Vec2,
@@ -521,6 +829,10 @@ class EnvironmentSystem(
             position = br.position,
             byPlayer = byPlayer,
             revealedRewardId = revealedId
+        )
+        events += EngineEvent.EnvironmentalAudioTriggered(
+            kind = EnvironmentalAudioKind.BRANCH_DESTROYED,
+            objectId = br.id
         )
     }
 

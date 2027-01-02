@@ -6,12 +6,15 @@ import com.example.game.combat.TrainingAbilityPreset
 import com.example.game.equipment.EquipmentChangePermission
 import com.example.game.equipment.EquipmentLoadout
 import com.example.game.environment.BreakableObjectState
+import com.example.game.environment.ContextualInteractTarget
+import com.example.game.environment.EnvironmentalAudioKind
 import com.example.game.environment.EnvironmentalFeedbackKind
 import com.example.game.environment.EnvironmentalObjectKind
 import com.example.game.environment.MovableBoulderState
 import com.example.game.environment.PressurePlateState
 import com.example.game.environment.RewardLifecycleState
 import com.example.game.environment.RewardRuntimeState
+import com.example.game.environment.WildlifeCritterState
 
 data class GameWorldFrame(
     val zone: ZoneDefinition,
@@ -80,7 +83,11 @@ data class GameWorldFrame(
     val breakables: List<BreakableObjectState> = emptyList(),
     val pressurePlates: List<PressurePlateState> = emptyList(),
     val rewards: List<RewardRuntimeState> = emptyList(),
-    val environmentalPracticeIncludeHostile: Boolean = false
+    val environmentalPracticeIncludeHostile: Boolean = false,
+    val contextualInteract: ContextualInteractTarget? = null,
+    val activePhases: Set<String> = emptySet(),
+    val wildlife: List<WildlifeCritterState> = emptyList(),
+    val characterLevel: Int = 0
 )
 
 sealed interface EngineEvent {
@@ -102,7 +109,8 @@ sealed interface EngineEvent {
         val elementXpUnitsByElement: Map<ElementType, Long>,
         val trainingStat: com.example.game.progression.TrainingStat?,
         val trainingPoints: Long,
-        val actualHpAfter: Int
+        val actualHpAfter: Int,
+        val resolvedPermanentState: com.example.data.AdventurePermanentState? = null
     ) : EngineEvent
     data class ProductionPlayerDefeated(
         val roomId: String,
@@ -162,7 +170,16 @@ sealed interface EngineEvent {
         val rewardId: String,
         val collectedAes: Long,
         val remainingAes: Long,
-        val lifecycle: RewardLifecycleState
+        val lifecycle: RewardLifecycleState,
+        val previousRemainingAes: Long = remainingAes + collectedAes
+    ) : EngineEvent
+    data class EnvironmentalAudioTriggered(
+        val kind: EnvironmentalAudioKind,
+        val objectId: String,
+        val isActive: Boolean = true
+    ) : EngineEvent
+    data class RewardRevealed(
+        val rewardId: String
     ) : EngineEvent
 }
 
@@ -174,5 +191,8 @@ enum class GameSoundEffect {
     HEAL,
     PLAYER_HURT,
     BOSS_VICTORY,
-    DEFEAT
+    DEFEAT,
+    BELL_CHIME,
+    STONE_CLICK,
+    BOULDER_SETTLE
 }

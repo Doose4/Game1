@@ -16,6 +16,7 @@ internal class EnvironmentBallistics(
     private val config: EnvironmentConfig,
     private val pushing: EnvironmentPushing
 ) {
+    private val sweptCandidates = mutableListOf<SweptCandidate>()
     fun updateLaunchedBoulders(
         dt: Float,
         walkableRects: List<RoomRect>,
@@ -29,11 +30,18 @@ internal class EnvironmentBallistics(
         enemies: List<EnemyEntity>,
         callbacks: EnvironmentSystem.CombatImpactCallbacks,
         onDestroyBreakable: (index: Int, byPlayer: Boolean, events: MutableList<EngineEvent>) -> Unit,
-        events: MutableList<EngineEvent>
+        events: MutableList<EngineEvent>,
+        onBoulderMoved: ((String) -> Unit)? = null
     ) {
         if (boulders.isEmpty() || dt <= 0f) return
         for (bi in boulders.indices) {
             val initialBoulder = boulders[bi]
+            if (initialBoulder.isSettled) {
+                if (initialBoulder.activeLaunch != null) {
+                    boulders[bi] = initialBoulder.copy(activeLaunch = null)
+                }
+                continue
+            }
             val launch = initialBoulder.activeLaunch ?: continue
             val (nextLaunchBase, startDist, stepLen) = launch.advance(dt)
             if (stepLen <= 0f) {
@@ -66,7 +74,8 @@ internal class EnvironmentBallistics(
             }
 
             val maxT = stopFraction ?: 1f
-            val candidates = mutableListOf<SweptCandidate>()
+            sweptCandidates.clear()
+            val candidates = sweptCandidates
             val hitCreatureKeys = launch.hitCreatureKeys.toMutableSet()
             val hitBreakableIds = launch.hitBreakableIds.toMutableSet()
 
@@ -150,7 +159,7 @@ internal class EnvironmentBallistics(
                             fromEnemy = launch.fromEnemy,
                             events = events
                         )
-                        if (playerSize.ordinal >= initialBoulder.sizeCategory.ordinal) {
+                        if (callbacks.isPlayerAlive() && playerSize.ordinal >= initialBoulder.sizeCategory.ordinal) {
                             stoppedBySolid = true
                             effectiveStopT = candidate.t
                             break
@@ -171,7 +180,8 @@ internal class EnvironmentBallistics(
                                 sourceEnemyId = launch.sourceEnemyId,
                                 events = events
                             )
-                            if (candidate.sizeCategory.ordinal >= initialBoulder.sizeCategory.ordinal) {
+                            val survived = enemies[candidate.index].hp > 0
+                            if (survived && candidate.sizeCategory.ordinal >= initialBoulder.sizeCategory.ordinal) {
                                 stoppedBySolid = true
                                 effectiveStopT = candidate.t
                                 break
@@ -181,7 +191,11 @@ internal class EnvironmentBallistics(
                 }
             }
 
-            val finalPos = startPos + launch.direction * (stepLen * effectiveStopT)
+            val movedDist = stepLen * effectiveStopT
+            val finalPos = startPos + launch.direction * movedDist
+            if (movedDist > 0.001f) {
+                onBoulderMoved?.invoke(initialBoulder.id)
+            }
             val updatedLaunch = if (stoppedBySolid || nextLaunchBase.isComplete) {
                 null
             } else {

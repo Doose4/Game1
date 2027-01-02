@@ -9,7 +9,9 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -73,6 +75,7 @@ import com.example.game.combat.CombatKeyGesture
 import com.example.game.combat.EarthGestureMapping
 import com.example.game.combat.NeutralAbility
 import com.example.game.combat.NeutralGestureMapping
+import com.example.game.environment.ContextualInteractTarget
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.CooldownDisabledBorder
 import com.example.ui.theme.CooldownDisabledGray
@@ -90,6 +93,9 @@ import kotlin.math.ceil
 import kotlinx.coroutines.delay
 
 private val PyramidBottomClearance = 54.dp
+internal val CONTEXTUAL_INTERACT_WIDTH = 178.dp
+internal val CONTEXTUAL_INTERACT_HEIGHT = 48.dp
+internal val CONTEXTUAL_INTERACT_GAP = 6.dp
 private const val NEUTRAL_PREVIEW_CONFIRMATION_MS = 550L
 internal val TRAINING_BAR_MENU_GAP = 8.dp
 internal val TRAINING_BAR_DEFAULT_BOTTOM_CLEARANCE = 180.dp
@@ -128,7 +134,8 @@ fun GameHud(
     onNeutralAbilityActivate: ((NeutralAbility) -> Boolean)? = null,
     inputEnabled: Boolean = true,
     liveElements: Set<ElementType> = frame.effectiveLiveElements,
-    onLiveAbilityActivate: ((ElementType, CombatKeyGesture) -> Boolean)? = null
+    onLiveAbilityActivate: ((ElementType, CombatKeyGesture) -> Boolean)? = null,
+    onContextualInteract: ((ContextualInteractTarget) -> Unit)? = null
 ) {
     val effectiveLiveCallback: ((ElementType, CombatKeyGesture) -> Boolean)? = when {
         onLiveAbilityActivate != null -> onLiveAbilityActivate
@@ -196,13 +203,18 @@ fun GameHud(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
+            val interactButtonWidth = if (maxWidth < 332.dp) {
+                (maxWidth - 138.dp).coerceAtLeast(112.dp)
+            } else {
+                CONTEXTUAL_INTERACT_WIDTH
+            }
             val statusAlpha = resolveVerticalStatusBarAlpha(
                 currentHp = frame.trainingPlayerHp,
                 maxHp = frame.trainingPlayerMaxHp,
@@ -226,6 +238,11 @@ fun GameHud(
                     onClick = onOpenMenu
                 )
                 Spacer(modifier = Modifier.height(TRAINING_BAR_MENU_GAP))
+                val xpResetKey = if (frame.isAdventureMode) {
+                    "ADV"
+                } else {
+                    "TRN_${frame.activeTrainingEncounter}_${frame.trainingCharacterLevelPreset}_${frame.trainingAbilityPreset}"
+                }
                 VerticalStatusBar(
                     currentHp = frame.trainingPlayerHp,
                     maxHp = frame.trainingPlayerMaxHp,
@@ -235,6 +252,9 @@ fun GameHud(
                     showNumericHp = false,
                     alpha = statusAlpha,
                     textScaleFactor = textScaleFactor,
+                    characterLevel = frame.characterLevel,
+                    simulationElapsedSec = frame.simulationElapsedSec,
+                    xpAnimationResetKey = xpResetKey,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -307,33 +327,26 @@ fun GameHud(
                 }
             }
 
-            // Contextual Interact button
-            val nearby = frame.nearbyInteractable
-            if (nearby != null && !frame.isDefeatOverlayActive) {
-                Button(
-                    onClick = onInteract,
-                    shape = CutCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = nearby.accentColorArgb.toComposeColor(),
-                        contentColor = ObsidianVoid
-                    ),
+            // Reusable Contextual Interact button positioned directly beneath the pyramid pad.
+            val contextual = frame.contextualInteract
+            if (contextual != null && !frame.isDefeatOverlayActive) {
+                ContextualInteractButton(
+                    label = contextual.label,
+                    labelStyle = labelLargeScaled,
+                    enabled = inputEnabled,
+                    onClick = {
+                        if (onContextualInteract != null) {
+                            onContextualInteract(contextual)
+                        } else {
+                            onInteract()
+                        }
+                    },
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 188.dp)
-                        .height(48.dp)
+                        .align(Alignment.BottomEnd)
+                        .width(interactButtonWidth)
+                        .height(CONTEXTUAL_INTERACT_HEIGHT)
                         .testTag("interact_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.TouchApp,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = nearby.label,
-                        style = labelLargeScaled
-                    )
-                }
+                )
             }
 
             // Bottom Controls: Left VirtualJoystick + Right Pyramid Live Combat Pad
@@ -999,5 +1012,44 @@ private fun HudIconAction(
                 modifier = Modifier.size(22.dp)
             )
         }
+    }
+}
+
+@Composable
+private fun ContextualInteractButton(
+    label: String,
+    labelStyle: androidx.compose.ui.text.TextStyle,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CutCornerShape(8.dp),
+        border = BorderStroke(1.dp, ObsidianVoid.copy(alpha = 0.28f)),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = BurnishedGold,
+            contentColor = ObsidianVoid,
+            disabledContainerColor = BurnishedGold.copy(alpha = 0.45f),
+            disabledContentColor = ObsidianVoid.copy(alpha = 0.55f)
+        ),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+        modifier = modifier
+    ) {
+        Icon(
+            imageVector = Icons.Filled.TouchApp,
+            contentDescription = null,
+            tint = ObsidianVoid,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = label,
+            style = labelStyle.copy(fontWeight = FontWeight.Bold),
+            color = ObsidianVoid,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

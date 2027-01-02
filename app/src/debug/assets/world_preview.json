@@ -1,0 +1,540 @@
+{
+  "schemaVersion": 1,
+  "zones": [
+    {
+      "id": "PREVIEW.OP_1",
+      "title": "Opening Clearing",
+      "subtitle": "Preview Room 1 (19x9)",
+      "virtueTheme": "Preview",
+      "difficultyLabel": "Safe Clearing",
+      "worldWidth": 912,
+      "worldHeight": 432,
+      "groundBaseColor": "#FF233628",
+      "groundAccentColor": "#FF6FA37A",
+      "particleColor": "#FFC7E0B5",
+      "defaultSpawn": { "x": 408, "y": 216 },
+      "isSafeZone": true,
+      "isLairCorruptionActive": false,
+      "dungeonId": "PREVIEW_OPENING",
+      "sectionId": "SEC_PREVIEW_OP",
+      "checkpointId": "CHK_PREVIEW_OP1",
+      "isLockedEncounter": false,
+      "isHometown": false,
+      "allowLiveCombat": true,
+      "isOpeningDefeatExempt": true,
+      "walkableRects": [
+        { "x": 0, "y": 0, "width": 912, "height": 432 }
+      ],
+      "entrances": [
+        { "id": "ENT_START", "spawnPos": { "x": 408, "y": 216 }, "facing": { "x": 1, "y": 0 } },
+        { "id": "ENT_FROM_OP2", "spawnPos": { "x": 816, "y": 216 }, "facing": { "x": -1, "y": 0 } }
+      ],
+      "obstacles": [
+        { "x": 360, "y": 54, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 528, "y": 48, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 708, "y": 52, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 396, "y": 356, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 612, "y": 348, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 756, "y": 360, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" }
+      ],
+      "exits": [
+        {
+          "label": "Room 2",
+          "direction": "EAST",
+          "position": { "x": 876, "y": 216 },
+          "radius": 48,
+          "targetZone": "PREVIEW.OP_2",
+          "spawnPos": { "x": 84, "y": 384 },
+          "accentColor": "#FFD6A44D",
+          "targetEntranceId": "ENT_FROM_OP1"
+        }
+      ],
+      "interactables": [],
+      "enemySpawns": [],
+      "environment": {
+        "terrainRegions": [
+          { "id": "op1_grass", "rect": { "x": 0, "y": 0, "width": 912, "height": 432 }, "kind": "SOLID_GROUND", "permissionPreset": "ALL_ALLOWED", "visualKey": "geo_grass" },
+          { "id": "op1_road", "rect": { "x": 336, "y": 168, "width": 576, "height": 96 }, "kind": "SOLID_GROUND", "permissionPreset": "ALL_ALLOWED", "visualKey": "geo_road" },
+          { "id": "op1_lake", "rect": { "x": 96, "y": 96, "width": 192, "height": 240 }, "kind": "WATER_HAZARD", "permissionPreset": "IMPASSABLE" }
+        ]
+      }
+    },
+    {
+      "id": "PREVIEW.OP_2",
+      "title": "Bridge Crossing",
+      "subtitle": "Preview Room 2 (22x16)",
+      "virtueTheme": "Preview",
+      "difficultyLabel": "Rat & Boulder",
+      "worldWidth": 1056,
+      "worldHeight": 768,
+      "groundBaseColor": "#FF233628",
+      "groundAccentColor": "#FF6FA37A",
+      "particleColor": "#FFC7E0B5",
+      "defaultSpawn": { "x": 84, "y": 384 },
+      "isSafeZone": false,
+      "isLairCorruptionActive": false,
+      "dungeonId": "PREVIEW_OPENING",
+      "sectionId": "SEC_PREVIEW_OP",
+      "checkpointId": "CHK_PREVIEW_OP1",
+      "isLockedEncounter": false,
+      "isHometown": false,
+      "allowLiveCombat": true,
+      "isOpeningDefeatExempt": true,
+      "walkableRects": [
+        { "x": 0, "y": 0, "width": 1056, "height": 768 }
+      ],
+      "entrances": [
+        { "id": "ENT_FROM_OP1", "spawnPos": { "x": 84, "y": 384 }, "facing": { "x": 1, "y": 0 } },
+        { "id": "ENT_FROM_OP3", "spawnPos": { "x": 968, "y": 384 }, "facing": { "x": -1, "y": 0 } }
+      ],
+      "obstacles": [
+        { "x": 144, "y": 96, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 204, "y": 624, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 744, "y": 112, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 824, "y": 616, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" }
+      ],
+      "exits": [
+        {
+          "label": "Room 1",
+          "direction": "WEST",
+          "position": { "x": 36, "y": 384 },
+          "radius": 48,
+          "targetZone": "PREVIEW.OP_1",
+          "spawnPos": { "x": 816, "y": 216 },
+          "accentColor": "#FFD6A44D",
+          "targetEntranceId": "ENT_FROM_OP2"
+        },
+        {
+          "label": "Room 3",
+          "direction": "EAST",
+          "position": { "x": 1020, "y": 384 },
+          "radius": 48,
+          "targetZone": "PREVIEW.OP_3",
+          "spawnPos": { "x": 88, "y": 432 },
+          "accentColor": "#FFD6A44D",
+          "targetEntranceId": "ENT_FROM_OP2"
+        }
+      ],
+      "interactables": [],
+      "enemySpawns": [
+        { "enemyId": "COMMON_RAT", "position": { "x": 280, "y": 220 }, "placementId": "OP2_RAT_1" }
+      ],
+      "environment": {
+        "terrainRegions": [
+          { "id": "op2_grass", "rect": { "x": 0, "y": 0, "width": 1056, "height": 768 }, "kind": "SOLID_GROUND", "permissionPreset": "ALL_ALLOWED", "visualKey": "geo_grass" },
+          { "id": "op2_road_w", "rect": { "x": 0, "y": 336, "width": 480, "height": 96 }, "kind": "SOLID_GROUND", "permissionPreset": "ALL_ALLOWED", "visualKey": "geo_road" },
+          { "id": "op2_road_e", "rect": { "x": 624, "y": 336, "width": 432, "height": 96 }, "kind": "SOLID_GROUND", "permissionPreset": "ALL_ALLOWED", "visualKey": "geo_road" },
+          { "id": "op2_river_north", "rect": { "x": 480, "y": 0, "width": 144, "height": 336 }, "kind": "WATER_HAZARD", "permissionPreset": "IMPASSABLE" },
+          { "id": "op2_river_south", "rect": { "x": 480, "y": 432, "width": 144, "height": 336 }, "kind": "WATER_HAZARD", "permissionPreset": "IMPASSABLE" },
+          { "id": "op2_bridge", "rect": { "x": 480, "y": 336, "width": 144, "height": 96 }, "kind": "BRIDGE", "permissionPreset": "BRIDGE" }
+        ],
+        "boulders": [
+          {
+            "id": "bld_op2_bridge",
+            "initialPos": { "x": 452, "y": 384 },
+            "collisionRadius": 24,
+            "sizeCategory": "MEDIUM",
+            "visualBounds": { "width": 52, "height": 54 },
+            "completedPositions": [
+              { "x": 452, "y": 260 },
+              { "x": 452, "y": 508 }
+            ]
+          }
+        ],
+        "puzzles": [
+          {
+            "id": "pz_op2_north",
+            "requiredPlateIds": [],
+            "requiredBoulderPositions": {
+              "bld_op2_bridge": { "x": 452, "y": 260 }
+            },
+            "boulderDestinationTolerance": 76,
+            "boulderSettleDurationSec": 0.30,
+            "permanent": true,
+            "completedBoulderPositions": {
+              "bld_op2_bridge": { "x": 452, "y": 260 }
+            }
+          },
+          {
+            "id": "pz_op2_south",
+            "requiredPlateIds": [],
+            "requiredBoulderPositions": {
+              "bld_op2_bridge": { "x": 452, "y": 508 }
+            },
+            "boulderDestinationTolerance": 76,
+            "boulderSettleDurationSec": 0.30,
+            "permanent": true,
+            "completedBoulderPositions": {
+              "bld_op2_bridge": { "x": 452, "y": 508 }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "PREVIEW.OP_3",
+      "title": "Overgrown Fork",
+      "subtitle": "Preview Room 3 (17x18)",
+      "virtueTheme": "Preview",
+      "difficultyLabel": "Two Rats",
+      "worldWidth": 816,
+      "worldHeight": 864,
+      "groundBaseColor": "#FF233628",
+      "groundAccentColor": "#FF6FA37A",
+      "particleColor": "#FFC7E0B5",
+      "defaultSpawn": { "x": 88, "y": 432 },
+      "isSafeZone": false,
+      "isLairCorruptionActive": false,
+      "dungeonId": "PREVIEW_OPENING",
+      "sectionId": "SEC_PREVIEW_OP",
+      "checkpointId": "CHK_PREVIEW_OP1",
+      "isLockedEncounter": false,
+      "isHometown": false,
+      "allowLiveCombat": true,
+      "isOpeningDefeatExempt": true,
+      "walkableRects": [
+        { "x": 0, "y": 0, "width": 816, "height": 864 }
+      ],
+      "entrances": [
+        { "id": "ENT_FROM_OP2", "spawnPos": { "x": 88, "y": 432 }, "facing": { "x": 1, "y": 0 } },
+        { "id": "ENT_FROM_OP4", "spawnPos": { "x": 728, "y": 432 }, "facing": { "x": -1, "y": 0 } }
+      ],
+      "obstacles": [
+        { "x": 372, "y": 12, "width": 72, "height": 34, "kind": "CASTLE_WALL", "visualKey": "geo_side_door" },
+        { "x": 276, "y": 24, "width": 96, "height": 22, "kind": "CASTLE_WALL", "visualKey": "geo_fence" },
+        { "x": 444, "y": 24, "width": 96, "height": 22, "kind": "CASTLE_WALL", "visualKey": "geo_fence" },
+        { "x": 124, "y": 132, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 668, "y": 144, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 152, "y": 700, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 644, "y": 692, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" }
+      ],
+      "exits": [
+        {
+          "label": "Room 2",
+          "direction": "WEST",
+          "position": { "x": 36, "y": 432 },
+          "radius": 48,
+          "targetZone": "PREVIEW.OP_2",
+          "spawnPos": { "x": 968, "y": 384 },
+          "accentColor": "#FFD6A44D",
+          "targetEntranceId": "ENT_FROM_OP3"
+        },
+        {
+          "label": "Room 4",
+          "direction": "EAST",
+          "position": { "x": 780, "y": 432 },
+          "radius": 48,
+          "targetZone": "PREVIEW.OP_4",
+          "spawnPos": { "x": 96, "y": 312 },
+          "accentColor": "#FFD6A44D",
+          "targetEntranceId": "ENT_FROM_OP3"
+        }
+      ],
+      "interactables": [],
+      "enemySpawns": [
+        { "enemyId": "COMMON_RAT", "position": { "x": 356, "y": 270 }, "placementId": "OP3_RAT_1" },
+        { "enemyId": "COMMON_RAT", "position": { "x": 524, "y": 584 }, "placementId": "OP3_RAT_2" }
+      ],
+      "environment": {
+        "terrainRegions": [
+          { "id": "op3_grass", "rect": { "x": 0, "y": 0, "width": 816, "height": 864 }, "kind": "SOLID_GROUND", "permissionPreset": "ALL_ALLOWED", "visualKey": "geo_grass" },
+          { "id": "op3_road_h", "rect": { "x": 0, "y": 384, "width": 816, "height": 96 }, "kind": "SOLID_GROUND", "permissionPreset": "ALL_ALLOWED", "visualKey": "geo_road" },
+          { "id": "op3_road_n", "rect": { "x": 360, "y": 46, "width": 96, "height": 338 }, "kind": "SOLID_GROUND", "permissionPreset": "ALL_ALLOWED", "visualKey": "geo_dirt" }
+        ]
+      }
+    },
+    {
+      "id": "PREVIEW.OP_4",
+      "title": "Wolf's Lane",
+      "subtitle": "Preview Room 4 (23x13)",
+      "virtueTheme": "Preview",
+      "difficultyLabel": "Normal Wolf",
+      "worldWidth": 1104,
+      "worldHeight": 624,
+      "groundBaseColor": "#FF283327",
+      "groundAccentColor": "#FF829C71",
+      "particleColor": "#FFD6CCB8",
+      "defaultSpawn": { "x": 96, "y": 312 },
+      "isSafeZone": false,
+      "isLairCorruptionActive": false,
+      "dungeonId": "PREVIEW_OPENING",
+      "sectionId": "SEC_PREVIEW_OP",
+      "checkpointId": "CHK_PREVIEW_OP1",
+      "isLockedEncounter": false,
+      "isHometown": false,
+      "allowLiveCombat": true,
+      "isOpeningDefeatExempt": true,
+      "walkableRects": [
+        { "x": 0, "y": 0, "width": 1104, "height": 624 }
+      ],
+      "entrances": [
+        { "id": "ENT_FROM_OP3", "spawnPos": { "x": 96, "y": 312 }, "facing": { "x": 1, "y": 0 } },
+        { "id": "ENT_FROM_OP5", "spawnPos": { "x": 1008, "y": 312 }, "facing": { "x": -1, "y": 0 } }
+      ],
+      "obstacles": [
+        { "x": 220, "y": 72, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 852, "y": 72, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 240, "y": 516, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 844, "y": 516, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" }
+      ],
+      "exits": [
+        {
+          "label": "Room 3",
+          "direction": "WEST",
+          "position": { "x": 36, "y": 312 },
+          "radius": 48,
+          "targetZone": "PREVIEW.OP_3",
+          "spawnPos": { "x": 728, "y": 432 },
+          "accentColor": "#FFD6A44D",
+          "targetEntranceId": "ENT_FROM_OP4"
+        },
+        {
+          "label": "Room 5",
+          "direction": "EAST",
+          "position": { "x": 1068, "y": 312 },
+          "radius": 48,
+          "targetZone": "PREVIEW.OP_5",
+          "spawnPos": { "x": 264, "y": 808 },
+          "accentColor": "#FFD6A44D",
+          "targetEntranceId": "ENT_FROM_OP4"
+        }
+      ],
+      "interactables": [],
+      "enemySpawns": [
+        { "enemyId": "NORMAL_WOLF", "position": { "x": 584, "y": 312 }, "placementId": "OP4_WOLF_1" }
+      ],
+      "environment": {
+        "terrainRegions": [
+          { "id": "op4_grass", "rect": { "x": 0, "y": 0, "width": 1104, "height": 624 }, "kind": "SOLID_GROUND", "permissionPreset": "ALL_ALLOWED", "visualKey": "geo_grass" },
+          { "id": "op4_road", "rect": { "x": 0, "y": 264, "width": 1104, "height": 96 }, "kind": "SOLID_GROUND", "permissionPreset": "ALL_ALLOWED", "visualKey": "geo_road" }
+        ],
+        "breakables": [
+          { "id": "br_op4_nw", "kind": "BREAKABLE_BRANCH", "position": { "x": 492, "y": 236 }, "collisionRadius": 20, "sizeCategory": "SMALL", "visualBounds": { "width": 44, "height": 44 } },
+          { "id": "br_op4_sw", "kind": "BREAKABLE_BRANCH", "position": { "x": 492, "y": 388 }, "collisionRadius": 20, "sizeCategory": "SMALL", "visualBounds": { "width": 44, "height": 44 } },
+          { "id": "br_op4_ne", "kind": "BREAKABLE_BRANCH", "position": { "x": 688, "y": 236 }, "collisionRadius": 20, "sizeCategory": "SMALL", "visualBounds": { "width": 44, "height": 44 } },
+          { "id": "br_op4_se", "kind": "BREAKABLE_BRANCH", "position": { "x": 688, "y": 388 }, "collisionRadius": 20, "sizeCategory": "SMALL", "visualBounds": { "width": 44, "height": 44 } }
+        ]
+      }
+    },
+    {
+      "id": "PREVIEW.OP_5",
+      "title": "Quiet Approach",
+      "subtitle": "Preview Room 5 (11x19)",
+      "virtueTheme": "Preview",
+      "difficultyLabel": "Wildlife & Bell",
+      "worldWidth": 528,
+      "worldHeight": 912,
+      "groundBaseColor": "#FF233628",
+      "groundAccentColor": "#FF6FA37A",
+      "particleColor": "#FFE5F0C5",
+      "defaultSpawn": { "x": 264, "y": 808 },
+      "isSafeZone": true,
+      "isLairCorruptionActive": false,
+      "dungeonId": "PREVIEW_OPENING",
+      "sectionId": "SEC_PREVIEW_OP",
+      "checkpointId": "CHK_PREVIEW_OP1",
+      "isLockedEncounter": false,
+      "isHometown": false,
+      "allowLiveCombat": true,
+      "isOpeningDefeatExempt": true,
+      "walkableRects": [
+        { "x": 0, "y": 0, "width": 528, "height": 912 }
+      ],
+      "entrances": [
+        { "id": "ENT_FROM_OP4", "spawnPos": { "x": 264, "y": 808 }, "facing": { "x": 0, "y": -1 } },
+        { "id": "ENT_FROM_TOWN", "spawnPos": { "x": 264, "y": 108 }, "facing": { "x": 0, "y": 1 } }
+      ],
+      "obstacles": [
+        { "x": 64, "y": 180, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 436, "y": 212, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 76, "y": 672, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 432, "y": 712, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" }
+      ],
+      "exits": [
+        {
+          "label": "Room 4",
+          "direction": "SOUTH",
+          "position": { "x": 264, "y": 876 },
+          "radius": 48,
+          "targetZone": "PREVIEW.OP_4",
+          "spawnPos": { "x": 1008, "y": 312 },
+          "accentColor": "#FFD6A44D",
+          "targetEntranceId": "ENT_FROM_OP5"
+        },
+        {
+          "label": "Town Preview",
+          "direction": "NORTH",
+          "position": { "x": 264, "y": 36 },
+          "radius": 48,
+          "targetZone": "PREVIEW.TOWN",
+          "spawnPos": { "x": 1800, "y": 2236 },
+          "accentColor": "#FF8BC34A",
+          "targetEntranceId": "ENT_FROM_OP5"
+        }
+      ],
+      "interactables": [
+        {
+          "id": "bell_op5_entry",
+          "label": "Trail Bell",
+          "type": "INTERACTION_BELL",
+          "position": { "x": 156, "y": 280 },
+          "radius": 48,
+          "accentColor": "#FFD6A44D",
+          "interactionVerb": "RING"
+        }
+      ],
+      "enemySpawns": [],
+      "environment": {
+        "terrainRegions": [
+          { "id": "op5_grass", "rect": { "x": 0, "y": 0, "width": 528, "height": 912 }, "kind": "SOLID_GROUND", "permissionPreset": "ALL_ALLOWED", "visualKey": "geo_grass" },
+          { "id": "op5_road", "rect": { "x": 216, "y": 0, "width": 96, "height": 912 }, "kind": "SOLID_GROUND", "permissionPreset": "ALL_ALLOWED", "visualKey": "geo_road" }
+        ],
+        "rewards": [
+          {
+            "id": "rw_op5_aes",
+            "position": { "x": 264, "y": 520 },
+            "radius": 28,
+            "visualBounds": { "width": 32, "height": 32 },
+            "aesAmount": 2,
+            "startsHidden": true
+          }
+        ],
+        "wildlife": [
+          {
+            "id": "wl_op5_armadillo",
+            "kind": "ARMADILLO",
+            "initialPos": { "x": 264, "y": 520 },
+            "triggerRadius": 100,
+            "fleeSpeed": 185,
+            "escapeWaypoints": [
+              { "x": 180, "y": 468 },
+              { "x": 72, "y": 420 },
+              { "x": -36, "y": 396 }
+            ],
+            "revealedRewardId": "rw_op5_aes"
+          }
+        ]
+      }
+    },
+    {
+      "id": "PREVIEW.TOWN",
+      "title": "Town Preview",
+      "subtitle": "Preview Town (75x49)",
+      "virtueTheme": "Preview",
+      "difficultyLabel": "Safe Town",
+      "worldWidth": 3600,
+      "worldHeight": 2352,
+      "groundBaseColor": "#FF273B2D",
+      "groundAccentColor": "#FF7FA884",
+      "particleColor": "#FFEBDFA7",
+      "defaultSpawn": { "x": 1800, "y": 2236 },
+      "isSafeZone": true,
+      "isLairCorruptionActive": false,
+      "dungeonId": "PREVIEW_TOWN",
+      "sectionId": "SEC_PREVIEW_TOWN",
+      "checkpointId": "CHK_PREVIEW_TOWN",
+      "isLockedEncounter": false,
+      "isHometown": true,
+      "allowLiveCombat": false,
+      "isOpeningDefeatExempt": true,
+      "walkableRects": [
+        { "x": 0, "y": 0, "width": 3600, "height": 2352 }
+      ],
+      "entrances": [
+        { "id": "ENT_FROM_OP5", "spawnPos": { "x": 1800, "y": 2236 }, "facing": { "x": 0, "y": -1 } },
+        { "id": "ENT_SQUARE", "spawnPos": { "x": 1800, "y": 1248 }, "facing": { "x": 0, "y": -1 } }
+      ],
+      "obstacles": [
+        { "x": 1740, "y": 1080, "width": 120, "height": 96, "kind": "STONE_PILLAR", "visualKey": "geo_fountain" },
+
+        { "x": 1120, "y": 540, "width": 220, "height": 112, "kind": "TOWN_HOUSE", "visualKey": "geo_building_hall" },
+        { "x": 1460, "y": 460, "width": 168, "height": 96, "kind": "TOWN_HOUSE", "visualKey": "geo_building" },
+        { "x": 1972, "y": 440, "width": 196, "height": 118, "kind": "TOWN_HOUSE", "visualKey": "geo_building_tall" },
+        { "x": 2290, "y": 540, "width": 168, "height": 96, "kind": "TOWN_HOUSE", "visualKey": "geo_building" },
+        { "x": 760, "y": 580, "width": 148, "height": 92, "kind": "TOWN_HOUSE", "visualKey": "geo_building_hut" },
+        { "x": 460, "y": 780, "width": 180, "height": 100, "kind": "TOWN_HOUSE", "visualKey": "geo_building" },
+        { "x": 860, "y": 820, "width": 176, "height": 100, "kind": "TOWN_HOUSE", "visualKey": "geo_building_tall" },
+        { "x": 520, "y": 1340, "width": 192, "height": 104, "kind": "TOWN_HOUSE", "visualKey": "geo_building_hall" },
+        { "x": 880, "y": 1380, "width": 160, "height": 96, "kind": "TOWN_HOUSE", "visualKey": "geo_building" },
+        { "x": 1180, "y": 1460, "width": 152, "height": 88, "kind": "TOWN_HOUSE", "visualKey": "geo_building_hut" },
+        { "x": 1100, "y": 1780, "width": 184, "height": 100, "kind": "TOWN_HOUSE", "visualKey": "geo_building" },
+        { "x": 1420, "y": 1820, "width": 160, "height": 92, "kind": "TOWN_HOUSE", "visualKey": "geo_building_hut" },
+        { "x": 2010, "y": 1520, "width": 184, "height": 104, "kind": "TOWN_HOUSE", "visualKey": "geo_building_tall" },
+        { "x": 2300, "y": 1500, "width": 168, "height": 96, "kind": "TOWN_HOUSE", "visualKey": "geo_building" },
+        { "x": 2080, "y": 1840, "width": 176, "height": 98, "kind": "TOWN_HOUSE", "visualKey": "geo_building" },
+        { "x": 3080, "y": 840, "width": 188, "height": 104, "kind": "TOWN_HOUSE", "visualKey": "geo_building_hall" },
+        { "x": 3100, "y": 1360, "width": 168, "height": 96, "kind": "TOWN_HOUSE", "visualKey": "geo_building_hut" },
+
+        { "x": 1656, "y": 12, "width": 288, "height": 24, "kind": "CASTLE_WALL", "visualKey": "geo_fence" },
+        { "x": 12, "y": 1008, "width": 24, "height": 288, "kind": "CASTLE_WALL", "visualKey": "geo_fence" },
+        { "x": 3564, "y": 1008, "width": 24, "height": 288, "kind": "CASTLE_WALL", "visualKey": "geo_fence" },
+        { "x": 1360, "y": 1680, "width": 368, "height": 22, "kind": "CASTLE_WALL", "visualKey": "geo_fence" },
+        { "x": 1872, "y": 1680, "width": 328, "height": 22, "kind": "CASTLE_WALL", "visualKey": "geo_fence" },
+
+        { "x": 1728, "y": 690, "width": 144, "height": 64, "kind": "STONE_PILLAR", "visualKey": "geo_wagon", "phaseCondition": "INTRO_PHASE" },
+        { "x": 1260, "y": 940, "width": 84, "height": 48, "kind": "STONE_PILLAR", "visualKey": "geo_boxes", "phaseCondition": "INTRO_PHASE" },
+        { "x": 1728, "y": 1680, "width": 144, "height": 24, "kind": "CASTLE_WALL", "visualKey": "geo_fence_removable", "phaseCondition": "INTRO_PHASE" },
+        { "x": 1960, "y": 640, "width": 76, "height": 48, "kind": "STONE_PILLAR", "visualKey": "geo_boxes", "phaseCondition": "POST_SURGE" },
+
+        { "x": 340, "y": 320, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 640, "y": 340, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 960, "y": 290, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 1340, "y": 260, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 2260, "y": 280, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 2580, "y": 340, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 3180, "y": 360, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 3340, "y": 600, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 280, "y": 1580, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 420, "y": 1920, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 760, "y": 1860, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 1480, "y": 2080, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 2120, "y": 2090, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 2520, "y": 1920, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 3140, "y": 1760, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" },
+        { "x": 3360, "y": 1980, "width": 24, "height": 24, "kind": "SHARP_TREE", "visualKey": "geo_tree" }
+      ],
+      "exits": [
+        {
+          "label": "Room 5",
+          "direction": "SOUTH",
+          "position": { "x": 1800, "y": 2316 },
+          "radius": 52,
+          "targetZone": "PREVIEW.OP_5",
+          "spawnPos": { "x": 264, "y": 108 },
+          "accentColor": "#FFD6A44D",
+          "targetEntranceId": "ENT_FROM_TOWN"
+        }
+      ],
+      "interactables": [
+        { "id": "res_01", "label": "Resident 1", "type": "INTERACTION_NPC", "position": { "x": 1620, "y": 1020 }, "radius": 44, "accentColor": "#FFE7C572", "interactionVerb": "TALK" },
+        { "id": "res_02", "label": "Resident 2", "type": "INTERACTION_NPC", "position": { "x": 1980, "y": 1020 }, "radius": 44, "accentColor": "#FF90CAF9", "interactionVerb": "TALK" },
+        { "id": "res_03", "label": "Resident 3", "type": "INTERACTION_NPC", "position": { "x": 1620, "y": 1240 }, "radius": 44, "accentColor": "#FFA5D6A7", "interactionVerb": "TALK" },
+        { "id": "res_04", "label": "Resident 4", "type": "INTERACTION_NPC", "position": { "x": 1980, "y": 1240 }, "radius": 44, "accentColor": "#FFFFAB91", "interactionVerb": "TALK" },
+        { "id": "res_05", "label": "Resident 5", "type": "INTERACTION_NPC", "position": { "x": 1200, "y": 720 }, "radius": 44, "accentColor": "#FFCE93D8", "interactionVerb": "TALK" },
+        { "id": "res_06", "label": "Resident 6", "type": "INTERACTION_NPC", "position": { "x": 960, "y": 1020 }, "radius": 44, "accentColor": "#FFFFE082", "interactionVerb": "TALK" },
+        { "id": "res_07", "label": "Resident 7", "type": "INTERACTION_NPC", "position": { "x": 640, "y": 1500 }, "radius": 44, "accentColor": "#FF80CBC4", "interactionVerb": "TALK" },
+        { "id": "res_08", "label": "Resident 8", "type": "INTERACTION_NPC", "position": { "x": 2360, "y": 720 }, "radius": 44, "accentColor": "#FFEF9A9A", "interactionVerb": "TALK" },
+        { "id": "res_09", "label": "Resident 9", "type": "INTERACTION_NPC", "position": { "x": 2620, "y": 1040 }, "radius": 44, "accentColor": "#FFB0BEC5", "interactionVerb": "TALK" },
+        { "id": "res_10", "label": "Resident 10", "type": "INTERACTION_NPC", "position": { "x": 2440, "y": 1680 }, "radius": 44, "accentColor": "#FFC5E1A5", "interactionVerb": "TALK" },
+        { "id": "res_11", "label": "Resident 11", "type": "INTERACTION_NPC", "position": { "x": 3180, "y": 1020 }, "radius": 44, "accentColor": "#FFF48FB1", "interactionVerb": "TALK" },
+        { "id": "sign_intro_notice", "label": "Phase Notice", "type": "INTERACTION_SIGN", "position": { "x": 1680, "y": 816 }, "radius": 46, "accentColor": "#FFD6A44D", "interactionVerb": "READ", "phaseCondition": "INTRO_PHASE" },
+        { "id": "sign_post_surge", "label": "Surge Marker", "type": "INTERACTION_SIGN", "position": { "x": 1916, "y": 768 }, "radius": 46, "accentColor": "#FF60A5FA", "interactionVerb": "EXAMINE", "phaseCondition": "POST_SURGE" },
+        { "id": "bell_town_square", "label": "Square Bell", "type": "INTERACTION_BELL", "position": { "x": 1800, "y": 956 }, "radius": 46, "accentColor": "#FFD6A44D", "interactionVerb": "RING" }
+      ],
+      "enemySpawns": [],
+      "environment": {
+        "terrainRegions": [
+          { "id": "town_grass", "rect": { "x": 0, "y": 0, "width": 3600, "height": 2352 }, "kind": "SOLID_GROUND", "permissionPreset": "ALL_ALLOWED", "visualKey": "geo_grass" },
+          { "id": "town_road_s", "rect": { "x": 1728, "y": 1400, "width": 144, "height": 952 }, "kind": "SOLID_GROUND", "permissionPreset": "ALL_ALLOWED", "visualKey": "geo_road" },
+          { "id": "town_road_n", "rect": { "x": 1728, "y": 0, "width": 144, "height": 880 }, "kind": "SOLID_GROUND", "permissionPreset": "ALL_ALLOWED", "visualKey": "geo_road" },
+          { "id": "town_road_w", "rect": { "x": 0, "y": 1080, "width": 1440, "height": 144 }, "kind": "SOLID_GROUND", "permissionPreset": "ALL_ALLOWED", "visualKey": "geo_road" },
+          { "id": "town_road_e", "rect": { "x": 2160, "y": 1080, "width": 1440, "height": 144 }, "kind": "SOLID_GROUND", "permissionPreset": "ALL_ALLOWED", "visualKey": "geo_road" },
+          { "id": "town_square", "rect": { "x": 1440, "y": 880, "width": 720, "height": 520 }, "kind": "SOLID_GROUND", "permissionPreset": "ALL_ALLOWED", "visualKey": "geo_square" },
+          { "id": "town_river_north", "rect": { "x": 2784, "y": 0, "width": 144, "height": 1080 }, "kind": "WATER_HAZARD", "permissionPreset": "IMPASSABLE" },
+          { "id": "town_river_south", "rect": { "x": 2784, "y": 1224, "width": 144, "height": 1128 }, "kind": "WATER_HAZARD", "permissionPreset": "IMPASSABLE" },
+          { "id": "town_bridge", "rect": { "x": 2784, "y": 1080, "width": 144, "height": 144 }, "kind": "BRIDGE", "permissionPreset": "BRIDGE" }
+        ]
+      }
+    }
+  ]
+}

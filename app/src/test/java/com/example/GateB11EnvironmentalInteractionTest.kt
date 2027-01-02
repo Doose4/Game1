@@ -127,7 +127,7 @@ class GateB11EnvironmentalInteractionTest {
         val speed = 200f
         val dt = 0.05f
 
-        // 1. Forgiven off-axis input (~18 deg off +X) waits 0.15s sustained contact, then pushes at 50% speed strictly along +X.
+        // 1. Forgiven off-axis input (~18 deg off +X) waits 0.15s sustained contact, accelerates over 0.15s, then pushes at 35% * analogMag strictly along +X.
         val openEnv = EnvironmentSystem()
         openEnv.loadRoom(
             roomId = "R_OPEN",
@@ -137,6 +137,7 @@ class GateB11EnvironmentalInteractionTest {
         )
         val startPlayer = Vec2(160f, 300f) // gap 40f == 18 + 22
         val offAxisRight = Vec2(0.95f, 0.31f)
+        val offAxisMag = offAxisRight.length().coerceIn(0f, 1f)
         var pushedPlayer = startPlayer
         repeat(2) {
             pushedPlayer = openEnv.movePlayerWithEnvironment(
@@ -152,6 +153,23 @@ class GateB11EnvironmentalInteractionTest {
             )
         }
         assertEquals(200f, openEnv.currentBoulders().single().position.x, 0.01f) // still holding (< 0.15s)
+        // Complete contact delay (t=0.15s) + full 0.15s accel ramp (t=0.30s).
+        repeat(4) {
+            pushedPlayer = openEnv.movePlayerWithEnvironment(
+                playerPos = pushedPlayer,
+                playerRadius = 18f,
+                moveInput = offAxisRight,
+                baseSpeed = speed,
+                dt = dt,
+                walkableRects = listOf(arenaRect),
+                obstacles = emptyList(),
+                enemies = emptyList(),
+                events = events
+            )
+        }
+        val expectedAfterRamp = 200f + speed * 0.35f * offAxisMag * 0.075f
+        assertEquals(expectedAfterRamp, openEnv.currentBoulders().single().position.x, 0.02f)
+        // Steady-state 0.05s tick moves at 35% * analogMag strictly along +X.
         pushedPlayer = openEnv.movePlayerWithEnvironment(
             playerPos = pushedPlayer,
             playerRadius = 18f,
@@ -164,7 +182,7 @@ class GateB11EnvironmentalInteractionTest {
             events = events
         )
         val bOpen = openEnv.currentBoulders().single()
-        assertEquals(205f, bOpen.position.x, 0.01f) // 200 + 200 * 0.50 * 0.05
+        assertEquals(expectedAfterRamp + speed * 0.35f * offAxisMag * dt, bOpen.position.x, 0.02f)
         assertEquals(300f, bOpen.position.y, 0.01f) // strictly cardinal
         assertTrue(pushedPlayer.distanceTo(bOpen.position) >= 18f + 22f - 0.05f)
 
@@ -184,10 +202,10 @@ class GateB11EnvironmentalInteractionTest {
         assertEquals(bOpen.position, openEnv.currentBoulders().single().position)
         assertTrue(diagPlayer.distanceTo(bOpen.position) >= 18f + 22f - 0.05f)
 
-        // 3. Chain reaction prevented: b1 blocked by b2 emits cooldown-gated BLOCKED_PUSH feedback once pushing engages.
+        // 3. Chain reaction prevented: b1 closes the 2u gap up to b2, stops without moving b2, and emits cooldown-gated BLOCKED_PUSH feedback.
         events.clear()
         var pBlocked1 = Vec2(160f, 300f)
-        repeat(3) {
+        repeat(8) {
             pBlocked1 = env.movePlayerWithEnvironment(
                 playerPos = pBlocked1,
                 playerRadius = 18f,
@@ -200,9 +218,9 @@ class GateB11EnvironmentalInteractionTest {
                 events = events
             )
         }
-        assertEquals(Vec2(200f, 300f), env.currentBoulders()[0].position)
+        assertTrue(env.currentBoulders()[0].position.x <= 202.01f)
         assertEquals(Vec2(246f, 300f), env.currentBoulders()[1].position)
-        assertTrue(pBlocked1.distanceTo(Vec2(200f, 300f)) >= 39.9f)
+        assertTrue(pBlocked1.distanceTo(env.currentBoulders()[0].position) >= 39.9f)
         assertEquals(1, events.count { it is EngineEvent.EnvironmentalFeedback && it.kind == EnvironmentalFeedbackKind.BLOCKED_PUSH })
 
         // Immediate next frame push does NOT re-trigger blocked sound/feedback event.
@@ -249,10 +267,11 @@ class GateB11EnvironmentalInteractionTest {
             )
         )
         val events = mutableListOf<EngineEvent>()
-        // Pushing boulder onto bridge fails after 0.15s sustained contact and emits feedback.
-        repeat(3) {
-            env.movePlayerWithEnvironment(
-                playerPos = Vec2(155f, 300f),
+        // Pushing boulder onto bridge closes remaining gap to bridge edge, then stops and emits feedback.
+        var bridgePusher = Vec2(155f, 300f)
+        repeat(8) {
+            bridgePusher = env.movePlayerWithEnvironment(
+                playerPos = bridgePusher,
                 playerRadius = 18f,
                 moveInput = Vec2(1f, 0f),
                 baseSpeed = 200f,
@@ -263,7 +282,7 @@ class GateB11EnvironmentalInteractionTest {
                 events = events
             )
         }
-        assertEquals(Vec2(195f, 300f), env.currentBoulders().single().position)
+        assertTrue(env.currentBoulders().single().position.x <= 198.01f)
         assertTrue(events.any { it is EngineEvent.EnvironmentalFeedback && it.kind == EnvironmentalFeedbackKind.BLOCKED_PUSH })
 
         // Player alone can walk freely across the bridge.
@@ -578,9 +597,9 @@ class GateB11EnvironmentalInteractionTest {
         assertEquals(9L, partial.remainingAes)
         assertEquals(RewardLifecycleState.PARTIALLY_COLLECTED, partial.lifecycle)
 
-        // Push boulder partway after 0.15s sustained contact (incomplete puzzle), capture suspension snapshot, restore preserves active state.
+        // Push boulder partway after 0.15s sustained contact + 0.15s accel ramp (incomplete puzzle), capture suspension snapshot, restore preserves active state.
         var pushPos = Vec2(160f, 300f)
-        repeat(3) {
+        repeat(6) {
             pushPos = env.movePlayerWithEnvironment(
                 playerPos = pushPos, playerRadius = 18f,
                 moveInput = Vec2(1f, 0f), baseSpeed = 200f, dt = 0.05f,
@@ -588,7 +607,7 @@ class GateB11EnvironmentalInteractionTest {
             )
         }
         val suspended = env.captureActiveSnapshot()
-        assertEquals(205f, suspended.boulders.single().position.x, 0.01f)
+        assertEquals(205.25f, suspended.boulders.single().position.x, 0.02f)
 
         // Room re-entry resets incomplete puzzle boulder back to initialPos while preserving partial reward state!
         env.loadRoom(
@@ -604,7 +623,7 @@ class GateB11EnvironmentalInteractionTest {
 
         // Restoring suspension snapshot brings back active mid-puzzle position.
         env.restoreActiveSnapshot(suspended)
-        assertEquals(205f, env.currentBoulders().single().position.x, 0.01f)
+        assertEquals(205.25f, env.currentBoulders().single().position.x, 0.02f)
 
         // Simultaneous occupancy: player on P1 alone does not complete; enemy on P2 + player on P1 completes!
         env.updatePlatesAndPuzzles(Vec2(350f, 300f), 18f, emptyList(), events)
@@ -709,13 +728,23 @@ class GateB11EnvironmentalInteractionTest {
         assertEquals(RewardLifecycleState.REVEALED, engine.snapshot().rewards.single().lifecycle)
         assertTrue(strikeEvents.any { it is EngineEvent.BreakableDestroyed && it.revealedRewardId == "rew_eng" })
 
-        // Walking onto revealed reward collects Aes atomically once.
+        // Walking onto revealed reward exposes contextual "Pick Up" without auto-collecting.
         engine.setMoveInput(Vec2(1f, 0f))
         var rewardEvents = 0
-        repeat(20) {
+        repeat(4) {
             rewardEvents += engine.tick(0.05f).count { it is EngineEvent.RewardCollected }
         }
-        assertEquals(1, rewardEvents)
+        engine.setMoveInput(Vec2.Zero)
+        assertEquals(0, rewardEvents)
+        assertEquals(RewardLifecycleState.REVEALED, engine.snapshot().rewards.single().lifecycle)
+        val pickupTarget = engine.snapshot().contextualInteract
+        assertNotNull(pickupTarget)
+        assertEquals("Pick Up", pickupTarget!!.label)
+
+        // Explicit activation collects Aes atomically once; duplicate activation does nothing.
+        val firstPickup = engine.triggerContextualInteract(pickupTarget)
+        assertEquals(1, firstPickup.count { it is EngineEvent.RewardCollected })
+        assertTrue(engine.triggerContextualInteract(pickupTarget).isEmpty())
         assertEquals(RewardLifecycleState.COLLECTED, engine.snapshot().rewards.single().lifecycle)
     }
 

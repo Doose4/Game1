@@ -40,6 +40,7 @@ import com.example.game.combat.DamageRandomSource
 import com.example.game.content.EnemyContentLoader
 import com.example.game.content.ZoneContentLoader
 import com.example.game.content.ZoneValidationException
+import com.example.game.environment.RoomScopedIds
 import com.example.game.equipment.DebugEquipmentCatalog
 import com.example.game.progression.ExperienceCurve
 import com.example.game.progression.ExperienceRewardCalculator
@@ -234,7 +235,7 @@ class GateB10ProductionRoomsTest {
         // Confirm ordinary Rat spawned with stable placementId and production flag.
         val rat = engine.snapshot().enemies.single()
         assertEquals(DefaultProductionEnemyProfileResolver.COMMON_RAT_ID, rat.enemyId)
-        assertEquals(RAT_PLACEMENT_ID, rat.placementId)
+        assertEquals(RoomScopedIds.scope(ROOM_TWO_ID, RAT_PLACEMENT_ID), rat.placementId)
         assertTrue(rat.isProductionEnemy)
         assertFalse(rat.isTrainingEnemy)
 
@@ -384,7 +385,7 @@ class GateB10ProductionRoomsTest {
         }
         assertNotNull("Expected ProductionEnemyDefeated event after killing Rat", defeatEvent)
         val defeated = defeatEvent!!
-        assertEquals(RAT_PLACEMENT_ID, defeated.placementId)
+        assertEquals(RoomScopedIds.scope(ROOM_TWO_ID, RAT_PLACEMENT_ID), defeated.placementId)
         assertEquals(10L * ExperienceRewardCalculator.XP_UNITS_PER_WHOLE_XP, defeated.characterXpUnits)
         assertEquals(
             20L * ExperienceRewardCalculator.XP_UNITS_PER_WHOLE_XP,

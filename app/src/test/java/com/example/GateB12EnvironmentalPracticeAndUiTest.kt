@@ -92,35 +92,50 @@ class GateB12EnvironmentalPracticeAndUiTest {
         assertEquals(200f, env.currentBoulders().single().position.x, 0.001f)
         assertFalse(env.isPushEngaged())
 
-        // 0.15s: pushing engages and moves continuously at 50% speed (no grid snapping!).
+        // 0.15s: pushing engages right at boundary with smooth 0.15s acceleration ramp starting from zero.
         playerPos = env.movePlayerWithEnvironment(
             playerPos, 18f, Vec2(1f, 0f), 200f, 0.05f, listOf(arenaRect), emptyList(), emptyList(), events
         )
         assertTrue(env.isPushEngaged())
-        assertEquals(205f, env.currentBoulders().single().position.x, 0.01f)
+        assertEquals(200f, env.currentBoulders().single().position.x, 0.001f)
 
-        // Subsequent continuous ticks move immediately with zero repeat delay.
+        // Subsequent continuous tick moves immediately with zero repeat delay along analytical ramp.
         playerPos = env.movePlayerWithEnvironment(
             playerPos, 18f, Vec2(1f, 0f), 200f, 0.02f, listOf(arenaRect), emptyList(), emptyList(), events
         )
-        assertEquals(207f, env.currentBoulders().single().position.x, 0.01f)
+        val expectedFirstRampStep = 200f + 200f * 0.35f * ((0.02f * 0.02f) / (2f * 0.15f))
+        assertEquals(expectedFirstRampStep, env.currentBoulders().single().position.x, 0.01f)
+
+        // Advance past the 0.15s ramp and confirm steady-state speed caps at 35% of base speed.
+        repeat(8) {
+            playerPos = env.movePlayerWithEnvironment(
+                playerPos, 18f, Vec2(1f, 0f), 200f, 0.02f, listOf(arenaRect), emptyList(), emptyList(), events
+            )
+        }
+        val beforeSteady = env.currentBoulders().single().position.x
+        playerPos = env.movePlayerWithEnvironment(
+            playerPos, 18f, Vec2(1f, 0f), 200f, 0.02f, listOf(arenaRect), emptyList(), emptyList(), events
+        )
+        assertEquals(200f * 0.35f * 0.02f, env.currentBoulders().single().position.x - beforeSteady, 0.01f)
 
         // Walking push never emits impact damage or damages enemies.
         assertTrue(events.none { it is EngineEvent.PlayerDamaged })
 
-        // Releasing movement resets contact delay cleanly.
+        // Releasing movement resets contact delay and acceleration ramp cleanly.
+        val posBeforeRelease = env.currentBoulders().single().position.x
         env.movePlayerWithEnvironment(
             playerPos, 18f, Vec2.Zero, 200f, 0.05f, listOf(arenaRect), emptyList(), emptyList(), events
         )
         assertFalse(env.isPushEngaged())
         assertEquals(0f, env.activePushContactSec(), 0.001f)
+        assertEquals(0f, env.activePushAccelSec(), 0.001f)
 
         // Walking tangent (not actively toward boulder) also does NOT engage push.
         env.movePlayerWithEnvironment(
             playerPos, 18f, Vec2(0f, 1f), 200f, 0.20f, listOf(arenaRect), emptyList(), emptyList(), events
         )
         assertFalse(env.isPushEngaged())
-        assertEquals(207f, env.currentBoulders().single().position.x, 0.01f)
+        assertEquals(posBeforeRelease, env.currentBoulders().single().position.x, 0.01f)
     }
 
     private fun walkToward(engine: GameEngine, target: Vec2, maxTicks: Int = 120) {
@@ -149,9 +164,9 @@ class GateB12EnvironmentalPracticeAndUiTest {
             val branch = engine.snapshot().breakables.single()
             assertFalse(branch.destroyed)
 
-            // Route cleanly around boulder/water onto the bridge center (430, 270), then walk straight north into branch.
-            walkToward(engine, Vec2(620f, 520f))
-            walkToward(engine, Vec2(620f, 195f))
+            // Solve boulder puzzle by pushing east to open the bridge, then cross bridge north to branch.
+            pushBoulderEastToClearBridge(engine)
+            walkToward(engine, Vec2(430f, 340f))
             walkToward(engine, Vec2(430f, 195f))
             engine.setMoveInput(Vec2(0f, -1f))
             repeat(30) { engine.tick(0.05f) }
@@ -163,6 +178,15 @@ class GateB12EnvironmentalPracticeAndUiTest {
             )
             assertEquals(RewardLifecycleState.HIDDEN, engine.snapshot().rewards.single().lifecycle)
         }
+    }
+
+    private fun pushBoulderEastToClearBridge(engine: GameEngine) {
+        walkToward(engine, Vec2(335f, 520f))
+        walkToward(engine, Vec2(335f, 370f))
+        engine.setMoveInput(Vec2(1f, 0f))
+        repeat(80) { engine.tick(0.05f) }
+        engine.setMoveInput(Vec2.Zero)
+        engine.tick(0.02f)
     }
 
     @Test
@@ -198,7 +222,7 @@ class GateB12EnvironmentalPracticeAndUiTest {
         // 2. Push boulder to West plate (reset first for clean route).
         engine.selectTrainingEncounter(TrainingEncounter.ENVIRONMENTAL_PRACTICE)
         walkToward(engine, Vec2(525f, 520f))
-        walkToward(engine, Vec2(525f, 400f))
+        walkToward(engine, Vec2(525f, 370f))
         engine.setMoveInput(Vec2(-1f, 0f))
         repeat(80) { engine.tick(0.05f) }
         val westPlate = engine.snapshot().pressurePlates.first { it.id == DebugTrainingRoom.ENV_PRACTICE_PLATE_WEST_ID }
@@ -217,7 +241,7 @@ class GateB12EnvironmentalPracticeAndUiTest {
 
         // 4. Push boulder to East plate.
         walkToward(engine, Vec2(335f, 520f))
-        walkToward(engine, Vec2(335f, 400f))
+        walkToward(engine, Vec2(335f, 370f))
         engine.setMoveInput(Vec2(1f, 0f))
         repeat(80) { engine.tick(0.05f) }
         val eastPlate = engine.snapshot().pressurePlates.first { it.id == DebugTrainingRoom.ENV_PRACTICE_PLATE_EAST_ID }
@@ -241,9 +265,9 @@ class GateB12EnvironmentalPracticeAndUiTest {
         engine.selectTrainingEncounter(TrainingEncounter.ENVIRONMENTAL_PRACTICE)
         engine.setTrainingAbilityPreset(TrainingAbilityPreset.NEUTRAL_ONLY)
 
-        // Route cleanly around boulder/water to stand directly south of branch (430, 155), facing north.
-        walkToward(engine, Vec2(620f, 520f))
-        walkToward(engine, Vec2(620f, 195f))
+        // Push boulder east to legally open the bridge, then cross to stand directly south of branch (430, 155).
+        pushBoulderEastToClearBridge(engine)
+        walkToward(engine, Vec2(430f, 340f))
         walkToward(engine, Vec2(430f, 195f))
         engine.setMoveInput(Vec2(0f, -1f))
         engine.tick(0.05f)
@@ -259,13 +283,21 @@ class GateB12EnvironmentalPracticeAndUiTest {
             }
         )
 
+        // Walking onto revealed sparkle does NOT auto-collect; exposes "Pick Up" button instead.
         engine.setMoveInput(Vec2(0f, -1f))
-        val collected = mutableListOf<EngineEvent.RewardCollected>()
+        val autoCollected = mutableListOf<EngineEvent.RewardCollected>()
         repeat(25) {
-            engine.tick(0.05f).filterIsInstanceTo(collected)
+            engine.tick(0.05f).filterIsInstanceTo(autoCollected)
         }
-        assertEquals(1, collected.size)
-        assertEquals(2L, collected.single().collectedAes)
+        assertTrue(autoCollected.isEmpty())
+        assertEquals(RewardLifecycleState.REVEALED, engine.snapshot().rewards.single().lifecycle)
+        val target = engine.snapshot().contextualInteract!!
+        assertEquals("Pick Up", target.label)
+
+        val picked = engine.triggerContextualInteract(target).filterIsInstance<EngineEvent.RewardCollected>()
+        assertEquals(1, picked.size)
+        assertEquals(2L, picked.single().collectedAes)
+        assertTrue(engine.triggerContextualInteract(target).isEmpty())
         assertEquals(RewardLifecycleState.COLLECTED, engine.snapshot().rewards.single().lifecycle)
     }
 

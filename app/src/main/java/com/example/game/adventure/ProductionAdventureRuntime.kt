@@ -136,22 +136,114 @@ object ProductionAdventureRoomResolver {
     }
 
     /**
-     * Resolves a visit identifier across a room transition.
-     * Staying in the same section preserves the current visit ID so ordinary enemy defeats
-     * persist when backtracking within that visit; moving to a new section starts a fresh visit.
+     * Authoritative outcome of evaluating a room transition for dungeon visit continuity.
+     * - Ordinary and elite defeats persist across rooms and sections within the same dungeon visit.
+     * - Returning Home (entering hometown), leaving hometown, or switching dungeons starts a new visit.
      */
+    data class VisitTransitionResolution(
+        val visitId: String,
+        val resetVisitDefeats: Boolean,
+        val markHometownArrived: Boolean
+    )
+
+    fun resolveVisitTransition(
+        currentResume: AdventureResumeState?,
+        currentZone: ZoneDefinition?,
+        nextZone: ZoneDefinition,
+        transitionSequence: Long
+    ): VisitTransitionResolution {
+        val currentVisit = currentResume?.visitId?.takeIf { it.isNotBlank() }
+        val currentDungeon = (currentZone?.dungeonId ?: currentResume?.dungeonId)?.trim()?.takeIf { it.isNotEmpty() }
+        val nextDungeon = nextZone.dungeonId?.trim()?.takeIf { it.isNotEmpty() }
+        val enteringOrLeavingHometown = nextZone.isHometown || currentZone?.isHometown == true
+        val changedDungeon = currentDungeon != null && nextDungeon != null && currentDungeon != nextDungeon
+        val keepVisit = currentVisit != null && !enteringOrLeavingHometown && !changedDungeon
+        val visitId = if (keepVisit) {
+            currentVisit
+        } else {
+            val safeRoomToken = nextZone.id.replace('.', '_').replace(' ', '_')
+            "VIS_${safeRoomToken}_$transitionSequence"
+        }
+        return VisitTransitionResolution(
+            visitId = visitId,
+            resetVisitDefeats = !keepVisit,
+            markHometownArrived = nextZone.isHometown
+        )
+    }
+
     fun visitIdForTransition(
         currentResume: AdventureResumeState?,
         nextZone: ZoneDefinition,
-        transitionSequence: Long
-    ): String {
-        val currentVisit = currentResume?.visitId?.takeIf { it.isNotBlank() }
-        val currentSection = currentResume?.sectionId
-        val nextSection = nextZone.sectionId
-        val sameVisit = currentVisit != null && (nextSection == null || currentSection == nextSection)
-        if (sameVisit) return currentVisit
-        val safeRoomToken = nextZone.id.replace('.', '_').replace(' ', '_')
-        return "VIS_${safeRoomToken}_$transitionSequence"
+        transitionSequence: Long,
+        currentZone: ZoneDefinition? = null
+    ): String = resolveVisitTransition(
+        currentResume = currentResume,
+        currentZone = currentZone,
+        nextZone = nextZone,
+        transitionSequence = transitionSequence
+    ).visitId
+
+    /**
+     * Resolves a defeat retry destination resume state from explicit checkpoint room/entrance
+     * metadata first, falling back deterministically to checkpointId matching (hometown, then
+     * safe zone, then ascending room ID) so content ordering never alters recovery targets.
+     */
+    fun resolveRetryCheckpointResume(
+        zoneRegistry: ZoneRegistry,
+        currentResume: AdventureResumeState?,
+        failedRoomId: String
+    ): AdventureResumeState? {
+        val failedZone = zoneRegistry.findById(failedRoomId)
+        val explicitRoomId = failedZone?.retryCheckpointRoomId?.trim()?.takeIf { it.isNotEmpty() }
+        val explicitTarget = explicitRoomId?.let { id ->
+            zoneRegistry.findById(id)?.takeIf { it.walkableRects.isNotEmpty() }
+        }
+        val checkpointId = currentResume?.checkpointId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: failedZone?.checkpointId?.trim()?.takeIf { it.isNotEmpty() }
+
+        val targetZone = if (explicitTarget != null) {
+            explicitTarget
+        } else {
+            val matchingZones = if (checkpointId != null) {
+                zoneRegistry.allZones
+                    .filter { it.checkpointId?.trim() == checkpointId && it.walkableRects.isNotEmpty() }
+                    .sortedBy { it.id }
+            } else {
+                emptyList()
+            }
+            matchingZones.firstOrNull { it.isHometown }
+                ?: matchingZones.firstOrNull { it.isSafeZone }
+                ?: matchingZones.firstOrNull()
+                ?: failedZone?.takeIf { it.walkableRects.isNotEmpty() }
+                ?: return null
+        }
+
+        val explicitEntranceId = if (explicitTarget != null) {
+            failedZone.retryCheckpointEntranceId?.trim()?.takeIf { entId ->
+                entId.isNotEmpty() && (targetZone.entrances.isEmpty() || targetZone.entrances.any { it.id == entId })
+            }
+        } else {
+            null
+        }
+        val preferredEntranceId = explicitEntranceId ?: if (targetZone.id == currentResume?.roomId) {
+            currentResume.entranceId?.takeIf { entId ->
+                targetZone.entrances.isEmpty() || targetZone.entrances.any { it.id == entId }
+            }
+        } else {
+            null
+        }
+        val resolvedEntranceId = preferredEntranceId ?: targetZone.entrances.minByOrNull { it.id }?.id
+        val baseVisitId = currentResume?.visitId?.takeIf { it.isNotBlank() }
+            ?: "VIS_${targetZone.id.replace('.', '_')}_RETRY"
+        return AdventureResumeState(
+            dungeonId = targetZone.dungeonId ?: currentResume?.dungeonId,
+            sectionId = targetZone.sectionId ?: currentResume?.sectionId,
+            roomId = targetZone.id,
+            entranceId = resolvedEntranceId,
+            visitId = baseVisitId,
+            defeatedEnemyPlacementIds = currentResume?.defeatedEnemyPlacementIds ?: emptySet(),
+            checkpointId = checkpointId ?: targetZone.checkpointId
+        )
     }
 }
 
@@ -250,7 +342,10 @@ class ProductionEncounterRuntime(
         val spawned = mutableListOf<EnemyEntity>()
         zone.enemySpawns.forEachIndexed { index, spawn ->
             val placementId = spawn.resolvedPlacementId(zone.id, index)
-            if (placementId in defeatedPlacementIds) return@forEachIndexed
+            val legacyLocalId = spawn.placementId?.trim()?.takeIf { it.isNotEmpty() }
+            val alreadyDefeated = placementId in defeatedPlacementIds ||
+                (legacyLocalId != null && legacyLocalId in defeatedPlacementIds)
+            if (alreadyDefeated) return@forEachIndexed
             if (AdventureValidation.isForbiddenDebugId(spawn.enemyId) ||
                 AdventureValidation.isForbiddenDebugId(placementId)
             ) {

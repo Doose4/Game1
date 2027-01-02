@@ -288,8 +288,21 @@ object DefeatRecoveryCalculator {
     }
 }
 
+enum class AdventureSaveOperationKind {
+    CREATE_INITIAL,
+    REPLACE,
+    ENTER_ROOM,
+    MANUAL_SAVE,
+    MAJOR_REWARD,
+    COMPLETED_ENCOUNTER,
+    DEFEAT_RECOVERY
+}
+
 sealed interface AdventureSessionEventResult {
-    data class Saved(val record: AdventureRecord) : AdventureSessionEventResult
+    data class Saved(
+        val record: AdventureRecord,
+        val operationKind: AdventureSaveOperationKind? = null
+    ) : AdventureSessionEventResult
     data class DuplicateIgnored(val eventKey: String) : AdventureSessionEventResult
     data class RejectedEligibility(val reason: String) : AdventureSessionEventResult
     data class Failed(val reason: String) : AdventureSessionEventResult
@@ -378,11 +391,26 @@ class AdventureSessionController(
     private var isInHometown = false
     private var activeEncounterLocked = false
     private var activeEncounterEntryActualHp: Long? = null
+    private data class PendingOperation(
+        val pendingWrite: com.example.data.PendingAdventureWrite,
+        val kind: AdventureSaveOperationKind,
+        val resetSessionOnSuccess: Boolean,
+        val postCommit: PendingPostCommit
+    )
+
     private var saveGeneration: Long = 0L
     private var savingShownAtMs: Long = 0L
-    private var pendingPostCommit: PendingPostCommit? = null
+    private var pendingOperation: PendingOperation? = null
     private var pendingBriefClearJob: Job? = null
     private var timingBaselineResetPending = false
+    private var pendingPlaytimeMs: Long = 0L
+
+    private fun flushPendingPlaytime() {
+        val delta = pendingPlaytimeMs
+        if (delta <= 0L) return
+        pendingPlaytimeMs = 0L
+        _uiState.update { state -> state.copy(activePlaytimeMs = state.activePlaytimeMs + delta) }
+    }
 
     val consumeTimingBaselineReset: Boolean
         get() {
@@ -398,9 +426,11 @@ class AdventureSessionController(
         val loaded = repository.loadAdventure(adventureId)
         if (loaded is AdventureLoadState.Loaded) {
             hasArrivedAtHometown = PROGRESSION_FLAG_HOMETOWN_ARRIVED in loaded.record.permanentState.progressionIds
+            if (_uiState.value.isInAdventure) flushPendingPlaytime() else pendingPlaytimeMs = 0L
         } else if (loaded is AdventureLoadState.Empty) {
             hasArrivedAtHometown = false
             isInHometown = false
+            pendingPlaytimeMs = 0L
         }
         _uiState.update { state ->
             when (loaded) {
@@ -459,6 +489,19 @@ class AdventureSessionController(
         } else {
             record.permanentState.actualHp
         }
+        if (!restartedFromEntry && restoredActualHp <= 0L) {
+            val reason = "Cannot continue an ordinary save with 0 HP. Existing save was preserved."
+            _uiState.update {
+                it.copy(
+                    loadState = currentLoaded,
+                    hasExistingAdventure = true,
+                    currentRecord = record,
+                    lastSaveFailureMessage = reason,
+                    lastNotice = reason
+                )
+            }
+            return null
+        }
         val restoredPermanent = record.permanentState.copy(actualHp = restoredActualHp)
         val plan = ColdRestorePlan(
             adventureId = record.adventureId,
@@ -473,7 +516,7 @@ class AdventureSessionController(
         inFlightEventKeys.clear()
         completedEventKeys += record.permanentState.permanentVictoryIds
         completedEventKeys += record.permanentState.resolvedDefeatEventIds
-        pendingPostCommit = null
+        pendingOperation = null
         hasArrivedAtHometown = PROGRESSION_FLAG_HOMETOWN_ARRIVED in record.permanentState.progressionIds
         isInHometown = isRoomHometown
         activeEncounterLocked = restartedFromEntry
@@ -481,6 +524,7 @@ class AdventureSessionController(
         safetyContext = AdventureSafetyContext(isEncounterLocked = restartedFromEntry)
         val effectiveSafety = effectiveSafetyContext()
         timingBaselineResetPending = true
+        pendingPlaytimeMs = 0L
 
         _uiState.update {
             it.copy(
@@ -520,7 +564,8 @@ class AdventureSessionController(
      */
     suspend fun beginNewAdventureFlow(
         defaultHeroName: String = AdventurePermanentState.DEFAULT_HERO_NAME,
-        startingResume: AdventureResumeState = defaultStartingResume()
+        startingResume: AdventureResumeState = defaultStartingResume(),
+        startingCarriedAes: Long = 0L
     ): AdventureSessionEventResult? {
         val state = _uiState.value
         val existingRecord = state.currentRecord
@@ -533,7 +578,7 @@ class AdventureSessionController(
             }
             return null
         }
-        return createFreshAdventure(defaultHeroName, startingResume)
+        return createFreshAdventure(defaultHeroName, startingResume, startingCarriedAes)
     }
 
     fun advanceOverwriteConfirmation() {
@@ -561,15 +606,19 @@ class AdventureSessionController(
      */
     suspend fun confirmFinalNewAdventureReplacement(
         heroName: String = AdventurePermanentState.DEFAULT_HERO_NAME,
-        startingResume: AdventureResumeState = defaultStartingResume()
+        startingResume: AdventureResumeState = defaultStartingResume(),
+        startingCarriedAes: Long = 0L
     ): AdventureSessionEventResult {
         val state = _uiState.value
         if (state.overwriteStep != OverwriteConfirmationStep.STEP_2_FINAL) {
             return AdventureSessionEventResult.Rejected("Final confirmation is required before replacing.")
         }
         val expectedRevision = state.currentRecord?.saveRevision
-        val freshPermanent = AdventurePermanentState.fresh(heroName)
+        val freshPermanent = AdventurePermanentState.fresh(heroName).let {
+            if (startingCarriedAes > 0L) it.copy(carriedAes = startingCarriedAes) else it
+        }
         return commitWrite(
+            operationKind = AdventureSaveOperationKind.REPLACE,
             isReplacement = true,
             expectedRevision = expectedRevision,
             expectedInstanceId = null,
@@ -582,10 +631,14 @@ class AdventureSessionController(
 
     private suspend fun createFreshAdventure(
         heroName: String,
-        startingResume: AdventureResumeState
+        startingResume: AdventureResumeState,
+        startingCarriedAes: Long = 0L
     ): AdventureSessionEventResult {
-        val freshPermanent = AdventurePermanentState.fresh(heroName)
+        val freshPermanent = AdventurePermanentState.fresh(heroName).let {
+            if (startingCarriedAes > 0L) it.copy(carriedAes = startingCarriedAes) else it
+        }
         return commitWrite(
+            operationKind = AdventureSaveOperationKind.CREATE_INITIAL,
             isReplacement = false,
             expectedRevision = null,
             expectedInstanceId = null,
@@ -610,8 +663,10 @@ class AdventureSessionController(
         checkpointId: String? = null,
         isLockedEncounter: Boolean = false,
         markHometownArrived: Boolean = false,
-        isRoomHometown: Boolean = false
+        isRoomHometown: Boolean = false,
+        resetVisitDefeats: Boolean? = null
     ): AdventureSessionEventResult {
+        flushPendingPlaytime()
         val currentState = _uiState.value
         val workingPerm = currentState.workingPermanentState
             ?: currentState.currentRecord?.permanentState
@@ -629,14 +684,19 @@ class AdventureSessionController(
         activeEncounterEntryActualHp = entryActualHp
 
         val currentResume = currentState.workingResumeState ?: currentState.currentRecord?.resumeState
+        val preserveDefeats = if (resetVisitDefeats != null) {
+            !resetVisitDefeats
+        } else {
+            currentResume?.visitId == visitId
+        }
         val resolvedResume = AdventureResumeState(
             dungeonId = dungeonId,
             sectionId = sectionId,
             roomId = roomId,
             entranceId = entranceId,
             visitId = visitId,
-            defeatedEnemyPlacementIds = if (currentResume?.visitId == visitId) {
-                currentResume.defeatedEnemyPlacementIds
+            defeatedEnemyPlacementIds = if (preserveDefeats) {
+                currentResume?.defeatedEnemyPlacementIds ?: emptySet()
             } else {
                 emptySet()
             },
@@ -661,6 +721,7 @@ class AdventureSessionController(
             )
         }
         return saveCurrentSnapshotInternal(
+            operationKind = AdventureSaveOperationKind.ENTER_ROOM,
             preserveCheckpoint = false,
             commitGeneration = commitGeneration
         )
@@ -678,6 +739,7 @@ class AdventureSessionController(
             return AdventureSessionEventResult.DuplicateIgnored(eventKey)
         }
         try {
+            flushPendingPlaytime()
             val state = _uiState.value
             val record = state.currentRecord
                 ?: return AdventureSessionEventResult.Rejected("No persisted adventure exists yet.")
@@ -701,6 +763,7 @@ class AdventureSessionController(
             val commitGeneration = ++saveGeneration
             _uiState.update { it.copy(hasUnsavedChanges = true) }
             return commitWrite(
+                operationKind = AdventureSaveOperationKind.MAJOR_REWARD,
                 isReplacement = false,
                 expectedRevision = record.saveRevision,
                 expectedInstanceId = record.instanceId,
@@ -733,6 +796,7 @@ class AdventureSessionController(
             return AdventureSessionEventResult.DuplicateIgnored(eventKey)
         }
         try {
+            flushPendingPlaytime()
             val state = _uiState.value
             val record = state.currentRecord
                 ?: return AdventureSessionEventResult.Rejected("No persisted adventure exists yet.")
@@ -748,6 +812,7 @@ class AdventureSessionController(
             val commitGeneration = ++saveGeneration
             _uiState.update { it.copy(hasUnsavedChanges = true) }
             return commitWrite(
+                operationKind = AdventureSaveOperationKind.COMPLETED_ENCOUNTER,
                 isReplacement = false,
                 expectedRevision = record.saveRevision,
                 expectedInstanceId = record.instanceId,
@@ -783,6 +848,7 @@ class AdventureSessionController(
         resolvedPermanentStats: PermanentCharacterStats? = null,
         charmBonuses: CharacterCharmBonuses = CharacterCharmBonuses.NONE
     ): AdventureSessionEventResult {
+        flushPendingPlaytime()
         val state = _uiState.value
         val record = state.currentRecord
             ?: return AdventureSessionEventResult.Rejected("No persisted adventure exists yet.")
@@ -811,6 +877,7 @@ class AdventureSessionController(
                 "Recovered at retry checkpoint (no penalty)."
             }
             return commitWrite(
+                operationKind = AdventureSaveOperationKind.DEFEAT_RECOVERY,
                 isReplacement = false,
                 expectedRevision = record.saveRevision,
                 expectedInstanceId = record.instanceId,
@@ -839,11 +906,19 @@ class AdventureSessionController(
     fun updateSafetyContext(next: AdventureSafetyContext) {
         safetyContext = effectiveSafetyContext(next)
         val effective = effectiveSafetyContext()
+        val nextManualSave = AdventureSaveEligibility.evaluateManualSave(effective)
+        val nextReturnHome = ReturnHomeEligibility.evaluate(hasArrivedAtHometown, isInHometown, effective)
+        val current = _uiState.value
+        if (nextManualSave == current.canManualSave && nextReturnHome == current.canReturnHome) return
         _uiState.update {
-            it.copy(
-                canManualSave = AdventureSaveEligibility.evaluateManualSave(effective),
-                canReturnHome = ReturnHomeEligibility.evaluate(hasArrivedAtHometown, isInHometown, effective)
-            )
+            if (it.canManualSave == nextManualSave && it.canReturnHome == nextReturnHome) {
+                it
+            } else {
+                it.copy(
+                    canManualSave = nextManualSave,
+                    canReturnHome = nextReturnHome
+                )
+            }
         }
     }
 
@@ -874,6 +949,7 @@ class AdventureSessionController(
         placementId: String,
         permanentTransform: (AdventurePermanentState) -> AdventurePermanentState
     ): Boolean {
+        flushPendingPlaytime()
         val state = _uiState.value
         val currentResume = state.workingResumeState ?: state.currentRecord?.resumeState ?: return false
         if (placementId in currentResume.defeatedEnemyPlacementIds) return false
@@ -899,21 +975,39 @@ class AdventureSessionController(
 
     /**
      * Records permanent puzzle completion (and optional revealed reward ID) in working memory.
+     * When [roomId] is supplied, IDs are stored as `roomId:localId` to prevent cross-room collisions.
      */
-    fun recordPuzzleCompleted(puzzleId: String, revealedRewardId: String? = null): Boolean {
+    fun recordPuzzleCompleted(
+        puzzleId: String,
+        revealedRewardId: String? = null,
+        roomId: String? = null
+    ): Boolean {
         val state = _uiState.value
         val currentPerm = state.workingPermanentState ?: state.currentRecord?.permanentState ?: return false
-        val alreadyDone = puzzleId in currentPerm.completedPuzzleIds &&
-            (revealedRewardId == null || revealedRewardId in currentPerm.revealedRewardIds)
-        if (alreadyDone) return false
-        val nextRevealed = if (revealedRewardId != null && revealedRewardId !in currentPerm.collectedRewardIds) {
-            currentPerm.revealedRewardIds + revealedRewardId
+        val scopedPuzzleId = if (roomId != null) com.example.game.environment.RoomScopedIds.scope(roomId, puzzleId) else puzzleId
+        val scopedRewardId = revealedRewardId?.let {
+            if (roomId != null) com.example.game.environment.RoomScopedIds.scope(roomId, it) else it
+        }
+        val puzzleAlreadyDone = if (roomId != null) {
+            com.example.game.environment.RoomScopedIds.matches(puzzleId, roomId, currentPerm.completedPuzzleIds)
+        } else {
+            scopedPuzzleId in currentPerm.completedPuzzleIds
+        }
+        val rewardAlreadyRevealed = scopedRewardId == null || if (roomId != null) {
+            com.example.game.environment.RoomScopedIds.matches(revealedRewardId, roomId, currentPerm.revealedRewardIds) ||
+                com.example.game.environment.RoomScopedIds.matches(revealedRewardId, roomId, currentPerm.collectedRewardIds)
+        } else {
+            scopedRewardId in currentPerm.revealedRewardIds || scopedRewardId in currentPerm.collectedRewardIds
+        }
+        if (puzzleAlreadyDone && rewardAlreadyRevealed) return false
+        val nextRevealed = if (scopedRewardId != null && !rewardAlreadyRevealed) {
+            currentPerm.revealedRewardIds + scopedRewardId
         } else {
             currentPerm.revealedRewardIds
         }
         mutateWorkingPermanentState { perm ->
             perm.copy(
-                completedPuzzleIds = perm.completedPuzzleIds + puzzleId,
+                completedPuzzleIds = perm.completedPuzzleIds + scopedPuzzleId,
                 revealedRewardIds = nextRevealed
             )
         }
@@ -923,50 +1017,108 @@ class AdventureSessionController(
     /**
      * Records a reward becoming revealed (e.g., after a breakable is destroyed by player or enemy).
      */
-    fun recordRewardRevealed(rewardId: String): Boolean {
+    fun recordRewardRevealed(rewardId: String, roomId: String? = null): Boolean {
         val state = _uiState.value
         val currentPerm = state.workingPermanentState ?: state.currentRecord?.permanentState ?: return false
-        if (rewardId in currentPerm.revealedRewardIds || rewardId in currentPerm.collectedRewardIds) {
-            return false
+        val scopedRewardId = if (roomId != null) com.example.game.environment.RoomScopedIds.scope(roomId, rewardId) else rewardId
+        val alreadyKnown = if (roomId != null) {
+            com.example.game.environment.RoomScopedIds.matches(rewardId, roomId, currentPerm.revealedRewardIds) ||
+                com.example.game.environment.RoomScopedIds.matches(rewardId, roomId, currentPerm.collectedRewardIds)
+        } else {
+            scopedRewardId in currentPerm.revealedRewardIds || scopedRewardId in currentPerm.collectedRewardIds
         }
+        if (alreadyKnown) return false
         mutateWorkingPermanentState { perm ->
-            perm.copy(revealedRewardIds = perm.revealedRewardIds + rewardId)
+            perm.copy(revealedRewardIds = perm.revealedRewardIds + scopedRewardId)
         }
         return true
     }
 
     /**
      * Atomically applies a one-time or partial Aes reward pickup to working permanent state,
-     * rejecting duplicate collection if [rewardId] is already marked collected.
+     * rejecting duplicate collection if [rewardId] is already marked collected (scoped or unscoped).
      */
     fun recordRewardCollected(
         rewardId: String,
         collectedAes: Long,
         remainingAes: Long,
-        fullyCollected: Boolean
+        fullyCollected: Boolean,
+        roomId: String? = null,
+        previousRemainingAes: Long? = null
     ): Boolean {
-        if (collectedAes < 0L || remainingAes < 0L) return false
+        if (collectedAes <= 0L || remainingAes < 0L) return false
+        if (previousRemainingAes != null) {
+            if (previousRemainingAes < 0L || collectedAes > previousRemainingAes) return false
+            if (previousRemainingAes - collectedAes != remainingAes) return false
+        }
         val state = _uiState.value
         val currentPerm = state.workingPermanentState ?: state.currentRecord?.permanentState ?: return false
-        if (rewardId in currentPerm.collectedRewardIds) return false
+        val scopedRewardId = if (roomId != null) com.example.game.environment.RoomScopedIds.scope(roomId, rewardId) else rewardId
+        if (!isValidRewardCollectionAgainst(currentPerm, rewardId, scopedRewardId, collectedAes, remainingAes, fullyCollected, roomId, previousRemainingAes)) {
+            return false
+        }
+        var applied = false
         mutateWorkingPermanentState { perm ->
-            if (rewardId in perm.collectedRewardIds) return@mutateWorkingPermanentState perm
+            if (!isValidRewardCollectionAgainst(perm, rewardId, scopedRewardId, collectedAes, remainingAes, fullyCollected, roomId, previousRemainingAes)) {
+                return@mutateWorkingPermanentState perm
+            }
+            val nextCarried = try {
+                Math.addExact(perm.carriedAes, collectedAes)
+            } catch (_: ArithmeticException) {
+                return@mutateWorkingPermanentState perm
+            }
             val nextRemaining = perm.rewardRemainingAesById.toMutableMap()
             val nextCollected = if (fullyCollected || remainingAes == 0L) {
+                nextRemaining.remove(scopedRewardId)
                 nextRemaining.remove(rewardId)
-                perm.collectedRewardIds + rewardId
+                perm.collectedRewardIds + scopedRewardId
             } else {
-                nextRemaining[rewardId] = remainingAes
+                nextRemaining[scopedRewardId] = remainingAes
                 perm.collectedRewardIds
             }
+            applied = true
             perm.copy(
-                carriedAes = perm.carriedAes + collectedAes,
-                revealedRewardIds = perm.revealedRewardIds + rewardId,
+                carriedAes = nextCarried,
+                revealedRewardIds = perm.revealedRewardIds + scopedRewardId,
                 collectedRewardIds = nextCollected,
                 rewardRemainingAesById = nextRemaining
             )
         }
-        return true
+        return applied
+    }
+
+    private fun isValidRewardCollectionAgainst(
+        perm: AdventurePermanentState,
+        rewardId: String,
+        scopedRewardId: String,
+        collectedAes: Long,
+        remainingAes: Long,
+        fullyCollected: Boolean,
+        roomId: String?,
+        previousRemainingAes: Long?
+    ): Boolean {
+        val alreadyCollected = if (roomId != null) {
+            com.example.game.environment.RoomScopedIds.matches(rewardId, roomId, perm.collectedRewardIds)
+        } else {
+            scopedRewardId in perm.collectedRewardIds
+        }
+        if (alreadyCollected) return false
+        if ((fullyCollected || remainingAes == 0L) && remainingAes != 0L) return false
+        val storedRemaining = com.example.game.environment.RoomScopedIds.lookupRemainingAes(
+            rewardId, roomId.orEmpty(), perm.rewardRemainingAesById
+        )
+        if (storedRemaining != null) {
+            if (previousRemainingAes != null && storedRemaining != previousRemainingAes) return false
+            if (collectedAes > storedRemaining || storedRemaining - collectedAes != remainingAes) return false
+        } else if (previousRemainingAes != null && remainingAes > 0L && remainingAes >= previousRemainingAes) {
+            return false
+        }
+        return try {
+            Math.addExact(perm.carriedAes, collectedAes)
+            true
+        } catch (_: ArithmeticException) {
+            false
+        }
     }
 
     /**
@@ -980,29 +1132,39 @@ class AdventureSessionController(
             _uiState.update { it.copy(canManualSave = eligibility, lastNotice = reason) }
             return AdventureSessionEventResult.RejectedEligibility(reason)
         }
-        return saveCurrentSnapshotInternal(preserveCheckpoint = true)
+        return saveCurrentSnapshotInternal(
+            operationKind = AdventureSaveOperationKind.MANUAL_SAVE,
+            preserveCheckpoint = true
+        )
     }
 
     /**
-     * Attempts one controlled retry of the retained failed write. Never loops.
+     * Attempts one controlled retry strictly for the matching retained pending operation.
+     * Never writes when empty, stale, or mismatched, and never bypasses save eligibility.
      */
     suspend fun retryFailedSave(): AdventureSessionEventResult {
-        val existingPending = repository.pendingWrite.value
-        if (existingPending == null) {
-            return saveCurrentSnapshotInternal(preserveCheckpoint = true)
-        }
         return saveMutex.withLock {
+            val existingPending = repository.pendingWrite.value
+            val matchedOp = pendingOperation
+            if (existingPending == null) {
+                pendingOperation = null
+                return@withLock AdventureSessionEventResult.Rejected("No failed save waiting to retry.")
+            }
+            if (matchedOp == null || matchedOp.pendingWrite !== existingPending) {
+                return@withLock AdventureSessionEventResult.Rejected("Pending save changed or is stale; retry cancelled.")
+            }
             markSaving()
             val result = repository.retryPendingWrite()
             if (result == null) {
-                pendingPostCommit = null
+                pendingOperation = null
                 _uiState.update { it.copy(saveIndicatorState = SaveIndicatorState.IDLE) }
                 AdventureSessionEventResult.Rejected("No failed save waiting to retry.")
             } else {
                 mapWriteResult(
                     result = result,
-                    resetSessionOnSuccess = existingPending.isReplacement,
-                    postCommit = pendingPostCommit ?: PendingPostCommit(commitGeneration = saveGeneration)
+                    operationKind = matchedOp.kind,
+                    resetSessionOnSuccess = matchedOp.resetSessionOnSuccess,
+                    postCommit = matchedOp.postCommit
                 )
             }
         }
@@ -1036,6 +1198,7 @@ class AdventureSessionController(
     }
 
     private fun returnToTitleInternal() {
+        flushPendingPlaytime()
         timingBaselineResetPending = true
         _uiState.update {
             it.copy(
@@ -1053,21 +1216,26 @@ class AdventureSessionController(
     /**
      * Counts active playtime ONLY during gameplay, dialogue, and ordinary menus.
      * Excludes title screen, background suspension, and dedicated pause/resume screens.
+     * Buffers sub-second increments and flushes to UI state at >= 1,000 ms (and immediately
+     * before saves, transitions, pause, suspension, dialogue, or defeats) to avoid per-tick
+     * full-UI StateFlow emissions.
      */
     fun tickPlaytime(deltaMs: Long) {
         if (deltaMs <= 0L) return
-        _uiState.update { state ->
-            if (!state.shouldCountPlaytime) return@update state
-            state.copy(activePlaytimeMs = state.activePlaytimeMs + deltaMs)
+        if (!_uiState.value.shouldCountPlaytime) return
+        pendingPlaytimeMs += deltaMs
+        if (pendingPlaytimeMs >= PLAYTIME_UI_FLUSH_INTERVAL_MS) {
+            flushPendingPlaytime()
         }
     }
 
     fun setDialogueOrMenuOpen(open: Boolean) {
+        if (open) flushPendingPlaytime()
         _uiState.update { it.copy(isDialogueOrMenuOpen = open) }
     }
 
     fun setDedicatedPause(paused: Boolean) {
-        if (!paused) timingBaselineResetPending = true
+        if (paused) flushPendingPlaytime() else timingBaselineResetPending = true
         _uiState.update { it.copy(isDedicatedPauseActive = paused) }
     }
 
@@ -1076,6 +1244,7 @@ class AdventureSessionController(
      * snapshots with partial combat state. Requires explicit Resume when returning.
      */
     fun onAppSuspended() {
+        flushPendingPlaytime()
         timingBaselineResetPending = true
         _uiState.update { state ->
             if (!state.isInAdventure) {
@@ -1103,9 +1272,11 @@ class AdventureSessionController(
     }
 
     private suspend fun saveCurrentSnapshotInternal(
+        operationKind: AdventureSaveOperationKind,
         preserveCheckpoint: Boolean,
         commitGeneration: Long = saveGeneration
     ): AdventureSessionEventResult {
+        flushPendingPlaytime()
         val state = _uiState.value
         val record = state.currentRecord
             ?: return AdventureSessionEventResult.Rejected("No persisted adventure exists yet.")
@@ -1130,6 +1301,7 @@ class AdventureSessionController(
             activePlaytimeMs = state.activePlaytimeMs
         )
         return commitWrite(
+            operationKind = operationKind,
             isReplacement = false,
             expectedRevision = record.saveRevision,
             expectedInstanceId = record.instanceId,
@@ -1141,6 +1313,7 @@ class AdventureSessionController(
     }
 
     private suspend fun commitWrite(
+        operationKind: AdventureSaveOperationKind,
         isReplacement: Boolean,
         expectedRevision: Long?,
         expectedInstanceId: String?,
@@ -1149,7 +1322,7 @@ class AdventureSessionController(
         resetSessionOnSuccess: Boolean,
         postCommit: PendingPostCommit
     ): AdventureSessionEventResult = saveMutex.withLock {
-        pendingPostCommit = postCommit
+        pendingOperation = null
         markSaving()
         val result = when {
             isReplacement -> repository.replaceAdventure(
@@ -1171,42 +1344,49 @@ class AdventureSessionController(
                 adventureId = adventureId
             )
         }
-        mapWriteResult(result, resetSessionOnSuccess, postCommit)
+        mapWriteResult(result, operationKind, resetSessionOnSuccess, postCommit)
     }
 
     private fun mapWriteResult(
         result: AdventureWriteResult,
+        operationKind: AdventureSaveOperationKind,
         resetSessionOnSuccess: Boolean,
         postCommit: PendingPostCommit
     ): AdventureSessionEventResult = when (result) {
         is AdventureWriteResult.Committed -> {
-            pendingPostCommit = null
+            pendingOperation = null
             onCommitSuccess(result.record, resetSessionOnSuccess, postCommit)
-            AdventureSessionEventResult.Saved(result.record)
+            AdventureSessionEventResult.Saved(result.record, operationKind)
         }
         is AdventureWriteResult.FailedRetained -> {
+            pendingOperation = PendingOperation(
+                pendingWrite = result.pending,
+                kind = operationKind,
+                resetSessionOnSuccess = resetSessionOnSuccess,
+                postCommit = postCommit
+            )
             onCommitFailure(result.reason)
             AdventureSessionEventResult.Failed(result.reason)
         }
         is AdventureWriteResult.RejectedInvalidData -> {
-            pendingPostCommit = null
+            pendingOperation = null
             onCommitFailure(result.reason)
             AdventureSessionEventResult.Rejected(result.reason)
         }
         is AdventureWriteResult.RejectedUnsupportedVersion -> {
-            pendingPostCommit = null
+            pendingOperation = null
             val msg = "Unsupported format v${result.payloadFormatVersion}; existing save preserved."
             onCommitFailure(msg)
             AdventureSessionEventResult.Rejected(msg)
         }
         is AdventureWriteResult.RejectedStaleRevision -> {
-            pendingPostCommit = null
+            pendingOperation = null
             val msg = "Save skipped because a newer revision already exists."
             onCommitFailure(msg)
             AdventureSessionEventResult.Rejected(msg)
         }
         is AdventureWriteResult.RejectedInstanceMismatch -> {
-            pendingPostCommit = null
+            pendingOperation = null
             val msg = "Save rejected after adventure replacement."
             onCommitFailure(msg)
             AdventureSessionEventResult.Rejected(msg)
@@ -1258,25 +1438,30 @@ class AdventureSessionController(
                 hasArrivedAtHometown = true
             }
         }
-        val hasNewerMutations = !resetSessionOnSuccess && saveGeneration > postCommit.commitGeneration
+        val authoritativeRecovery = postCommit.clearDefeatFlags
+        val hasNewerMutations = !resetSessionOnSuccess && !authoritativeRecovery && saveGeneration > postCommit.commitGeneration
         val effectiveSafety = effectiveSafetyContext()
         val elapsedSavingMs = (clockMs() - savingShownAtMs).coerceAtLeast(0L)
         val remainingSavingMs = (minSavingDisplayDurationMs - elapsedSavingMs).coerceAtLeast(0L)
 
+        if (resetSessionOnSuccess) pendingPlaytimeMs = 0L
         _uiState.update { state ->
             val nextWorkingPerm = when {
                 resetSessionOnSuccess -> record.permanentState
+                authoritativeRecovery -> postCommit.workingPermanentState ?: record.permanentState
                 hasNewerMutations -> state.workingPermanentState ?: postCommit.workingPermanentState ?: record.permanentState
                 postCommit.workingPermanentState != null -> postCommit.workingPermanentState
                 else -> state.workingPermanentState ?: record.permanentState
             }
             val nextWorkingResume = when {
                 resetSessionOnSuccess -> record.resumeState
+                authoritativeRecovery -> postCommit.workingResumeState ?: record.resumeState
                 hasNewerMutations -> state.workingResumeState ?: postCommit.workingResumeState ?: record.resumeState
                 postCommit.workingResumeState != null -> postCommit.workingResumeState
                 else -> state.workingResumeState ?: record.resumeState
             }
             val clearEntry = resetSessionOnSuccess || postCommit.clearEncounterLock
+            val nextPlaytimeMs = if (resetSessionOnSuccess) 0L else maxOf(state.activePlaytimeMs, record.permanentState.activePlaytimeMs)
             state.copy(
                 loadState = AdventureLoadState.Loaded(record),
                 hasExistingAdventure = true,
@@ -1288,7 +1473,7 @@ class AdventureSessionController(
                 isInAdventure = if (resetSessionOnSuccess) true else state.isInAdventure,
                 isDedicatedPauseActive = if (resetSessionOnSuccess) false else state.isDedicatedPauseActive,
                 isExplicitResumeRequired = if (resetSessionOnSuccess) false else state.isExplicitResumeRequired,
-                activePlaytimeMs = if (resetSessionOnSuccess) 0L else maxOf(state.activePlaytimeMs, record.permanentState.activePlaytimeMs),
+                activePlaytimeMs = nextPlaytimeMs,
                 saveIndicatorState = if (remainingSavingMs > 0L) SaveIndicatorState.SAVING else SaveIndicatorState.SAVED_BRIEF,
                 lastSaveFailureMessage = null,
                 hasUnsavedChanges = hasNewerMutations,
@@ -1349,6 +1534,7 @@ class AdventureSessionController(
 
     companion object {
         const val PROGRESSION_FLAG_HOMETOWN_ARRIVED: String = "FLAG_HOMETOWN_ARRIVED"
+        const val PLAYTIME_UI_FLUSH_INTERVAL_MS: Long = 1_000L
 
         fun defaultStartingResume(): AdventureResumeState =
             com.example.game.OpeningAdventureRoom.defaultStartingResume()

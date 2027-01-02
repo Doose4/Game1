@@ -17,6 +17,8 @@ import com.example.game.environment.RewardLifecycleState
 import com.example.game.environment.RewardRuntimeState
 import com.example.game.environment.TerrainKind
 import com.example.game.environment.TerrainRegion
+import com.example.game.environment.WildlifeCritterState
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
@@ -40,10 +42,10 @@ object EnvironmentRenderer {
     private val RestrictedEdge = Color(0xFF5A5D69)
 
     private val PlateBaseShadow = Color(0xFF0D0F16)
-    private val PlateRaisedTop = Color(0xFF4F5563)
-    private val PlateRaisedRim = Color(0xFF9EA6B8)
-    private val PlatePressedTop = Color(0xFF2C3E39)
-    private val PlatePressedGlow = Color(0xFF6CD69A)
+    private val PlateRaisedTop = Color(0xFF6A707D)
+    private val PlateRaisedRim = Color(0xFFB4BCCB)
+    private val PlatePressedTop = Color(0xFF284239)
+    private val PlatePressedGlow = Color(0xFF5AE095)
 
     private val BoulderShadow = Color(0xFF080A10)
     private val BoulderBase = Color(0xFF5C6069)
@@ -133,7 +135,16 @@ object EnvironmentRenderer {
         viewport: ViewportBounds
     ) {
         val elapsed = frame.simulationElapsedSec
+        // Draw decorative ground zones (grass, roads, plazas) underneath water, bridges, and plates.
         for (region in frame.zone.environment.terrainRegions) {
+            if (region.kind != TerrainKind.SOLID_GROUND) continue
+            if (!com.example.game.environment.PhaseAvailability.isActive(region.phaseCondition, frame.activePhases)) continue
+            if (!isTerrainRegionVisible(region, viewport)) continue
+            drawDecorativeGroundRegion(region)
+        }
+        for (region in frame.zone.environment.terrainRegions) {
+            if (region.kind == TerrainKind.SOLID_GROUND) continue
+            if (!com.example.game.environment.PhaseAvailability.isActive(region.phaseCondition, frame.activePhases)) continue
             if (!isTerrainRegionVisible(region, viewport)) continue
             when (region.kind) {
                 TerrainKind.WATER_HAZARD -> drawWaterRegion(region, elapsed)
@@ -146,6 +157,126 @@ object EnvironmentRenderer {
             if (!isPlateVisible(plate, viewport)) continue
             drawPressurePlateFloor(plate)
         }
+    }
+
+    private fun DrawScope.drawDecorativeGroundRegion(region: TerrainRegion) {
+        val key = region.visualKey ?: return
+        val r = region.rect
+        val topLeft = Offset(r.x, r.y)
+        val rectSize = Size(r.width, r.height)
+        when {
+            key == "geo_road" -> {
+                drawRect(color = Color(0xFF4B4338), topLeft = topLeft, size = rectSize)
+                drawRect(
+                    color = Color(0xFF6A5E4E).copy(alpha = 0.55f),
+                    topLeft = topLeft,
+                    size = rectSize,
+                    style = Stroke(width = 2.0f)
+                )
+            }
+            key == "geo_square" -> {
+                drawRect(color = Color(0xFF5A5D66), topLeft = topLeft, size = rectSize)
+                drawRect(
+                    color = Color(0xFF7D828E).copy(alpha = 0.6f),
+                    topLeft = topLeft,
+                    size = rectSize,
+                    style = Stroke(width = 2.5f)
+                )
+            }
+            key == "geo_grass" -> {
+                drawRect(color = Color(0xFF284634), topLeft = topLeft, size = rectSize)
+                drawRect(
+                    color = Color(0xFF396448).copy(alpha = 0.35f),
+                    topLeft = topLeft,
+                    size = rectSize,
+                    style = Stroke(width = 1.5f)
+                )
+            }
+            key == "geo_dirt" -> {
+                drawRect(color = Color(0xFF3E352B), topLeft = topLeft, size = rectSize)
+            }
+        }
+    }
+
+    fun isWildlifeVisible(
+        critter: WildlifeCritterState,
+        viewport: ViewportBounds,
+        obliqueYScale: Float
+    ): Boolean {
+        if (critter.isGone) return false
+        val pad = 28f
+        val anchorY = critter.position.y * obliqueYScale
+        return critter.position.x + pad >= viewport.worldRect.left &&
+            critter.position.x - pad <= viewport.worldRect.right &&
+            anchorY + pad >= viewport.obliqueMinY &&
+            anchorY - pad <= viewport.obliqueMaxY
+    }
+
+    /**
+     * Minimal geometric placeholder for untargetable fleeing wildlife (armadillo).
+     */
+    fun DrawScope.drawWildlifeOblique(
+        critter: WildlifeCritterState,
+        anchor: Offset,
+        elapsedSec: Float
+    ) {
+        val dirX = if (abs(critter.facing.x) >= 0.08f) {
+            if (critter.facing.x >= 0f) 1f else -1f
+        } else {
+            1f
+        }
+        val bob = if (critter.isTriggered) abs(sin(elapsedSec * 18f)) * 4.5f else sin(elapsedSec * 2.5f) * 1.0f
+        val y = anchor.y - bob
+        // Ground shadow
+        drawOval(
+            color = BoulderShadow.copy(alpha = 0.45f),
+            topLeft = Offset(anchor.x - 16f, anchor.y - 4f),
+            size = Size(32f, 10f)
+        )
+        // Tail
+        drawLine(
+            color = Color(0xFF6B5B4B),
+            start = Offset(anchor.x - dirX * 11f, y - 5f),
+            end = Offset(anchor.x - dirX * 20f, y - 2f),
+            strokeWidth = 3f,
+            cap = StrokeCap.Round
+        )
+        // Armored rounded shell
+        drawOval(
+            color = Color(0xFF7B6B58),
+            topLeft = Offset(anchor.x - 13f, y - 16f),
+            size = Size(26f, 16f)
+        )
+        drawOval(
+            color = Color(0xFF3E342A),
+            topLeft = Offset(anchor.x - 13f, y - 16f),
+            size = Size(26f, 16f),
+            style = Stroke(width = 1.6f)
+        )
+        // Shell bands
+        drawLine(
+            color = Color(0xFF9E8B73),
+            start = Offset(anchor.x - 4f, y - 15f),
+            end = Offset(anchor.x - 4f, y - 2f),
+            strokeWidth = 2f
+        )
+        drawLine(
+            color = Color(0xFF9E8B73),
+            start = Offset(anchor.x + 4f, y - 15f),
+            end = Offset(anchor.x + 4f, y - 2f),
+            strokeWidth = 2f
+        )
+        // Snout & tiny ear
+        drawOval(
+            color = Color(0xFFA89078),
+            topLeft = Offset(anchor.x + dirX * 10f - 5f, y - 11f),
+            size = Size(10f, 7f)
+        )
+        drawCircle(
+            color = Color(0xFF201A14),
+            radius = 1.4f,
+            center = Offset(anchor.x + dirX * 13f, y - 8f)
+        )
     }
 
     private fun DrawScope.drawWaterRegion(region: TerrainRegion, elapsedSec: Float) {
@@ -458,5 +589,96 @@ object EnvironmentRenderer {
             radius = 1.9f,
             center = Offset(center.x + cos(angleB) * 12f, center.y + sin(angleB) * 8f)
         )
+    }
+
+    /**
+     * Temporary Gate B1.3 geometric presentation for synthetic [com.example.game.InteractableType.INTERACTION_SIGN].
+     */
+    fun DrawScope.drawSyntheticSignOblique(anchor: Offset, accent: Color) {
+        drawOval(
+            color = BoulderShadow.copy(alpha = 0.45f),
+            topLeft = Offset(anchor.x - 16f, anchor.y - 5f),
+            size = Size(32f, 11f)
+        )
+        // Post
+        drawRect(
+            color = BranchDark,
+            topLeft = Offset(anchor.x - 3f, anchor.y - 26f),
+            size = Size(6f, 26f)
+        )
+        // Signboard
+        drawRoundRect(
+            color = BranchLight,
+            topLeft = Offset(anchor.x - 15f, anchor.y - 38f),
+            size = Size(30f, 18f),
+            cornerRadius = CornerRadius(3f, 3f)
+        )
+        drawRoundRect(
+            color = accent,
+            topLeft = Offset(anchor.x - 15f, anchor.y - 38f),
+            size = Size(30f, 18f),
+            cornerRadius = CornerRadius(3f, 3f),
+            style = Stroke(width = 1.8f)
+        )
+        // Minimal glyph lines indicating readable text
+        drawLine(
+            color = SparkleHalo.copy(alpha = 0.85f),
+            start = Offset(anchor.x - 9f, anchor.y - 32f),
+            end = Offset(anchor.x + 9f, anchor.y - 32f),
+            strokeWidth = 1.6f
+        )
+        drawLine(
+            color = SparkleHalo.copy(alpha = 0.70f),
+            start = Offset(anchor.x - 9f, anchor.y - 26f),
+            end = Offset(anchor.x + 5f, anchor.y - 26f),
+            strokeWidth = 1.6f
+        )
+    }
+
+    /**
+     * Temporary Gate B1.3 geometric presentation for synthetic [com.example.game.InteractableType.INTERACTION_BELL].
+     */
+    fun DrawScope.drawSyntheticBellOblique(anchor: Offset, accent: Color, scratchPath: Path) {
+        drawOval(
+            color = BoulderShadow.copy(alpha = 0.45f),
+            topLeft = Offset(anchor.x - 16f, anchor.y - 5f),
+            size = Size(32f, 11f)
+        )
+        // Simple frame arch
+        drawLine(color = BranchDark, start = Offset(anchor.x - 12f, anchor.y), end = Offset(anchor.x - 12f, anchor.y - 38f), strokeWidth = 3.5f)
+        drawLine(color = BranchDark, start = Offset(anchor.x + 12f, anchor.y), end = Offset(anchor.x + 12f, anchor.y - 38f), strokeWidth = 3.5f)
+        drawLine(color = BranchLight, start = Offset(anchor.x - 14f, anchor.y - 38f), end = Offset(anchor.x + 14f, anchor.y - 38f), strokeWidth = 4.0f)
+        // Bell dome
+        scratchPath.reset()
+        scratchPath.moveTo(anchor.x - 9f, anchor.y - 16f)
+        scratchPath.lineTo(anchor.x - 6f, anchor.y - 30f)
+        scratchPath.quadraticTo(anchor.x, anchor.y - 36f, anchor.x + 6f, anchor.y - 30f)
+        scratchPath.lineTo(anchor.x + 9f, anchor.y - 16f)
+        scratchPath.close()
+        drawPath(scratchPath, color = accent)
+        drawPath(scratchPath, color = BoulderEdge, style = Stroke(width = 1.6f))
+        drawCircle(color = BoulderEdge, radius = 2.6f, center = Offset(anchor.x, anchor.y - 14f))
+    }
+
+    /**
+     * Temporary Gate B1.3 geometric presentation for synthetic [com.example.game.InteractableType.INTERACTION_NPC].
+     */
+    fun DrawScope.drawSyntheticObserverOblique(anchor: Offset, accent: Color, scratchPath: Path) {
+        drawOval(
+            color = BoulderShadow.copy(alpha = 0.45f),
+            topLeft = Offset(anchor.x - 14f, anchor.y - 4f),
+            size = Size(28f, 10f)
+        )
+        // Cloaked geometric figure
+        scratchPath.reset()
+        scratchPath.moveTo(anchor.x, anchor.y - 30f)
+        scratchPath.lineTo(anchor.x + 12f, anchor.y + 1f)
+        scratchPath.lineTo(anchor.x - 12f, anchor.y + 1f)
+        scratchPath.close()
+        drawPath(scratchPath, color = Color(0xFF283044))
+        drawPath(scratchPath, color = accent, style = Stroke(width = 2.0f))
+        // Head
+        drawCircle(color = Color(0xFF1A2030), radius = 7.5f, center = Offset(anchor.x, anchor.y - 32f))
+        drawCircle(color = accent, radius = 7.5f, center = Offset(anchor.x, anchor.y - 32f), style = Stroke(width = 1.8f))
     }
 }

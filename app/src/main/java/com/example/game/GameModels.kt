@@ -1,6 +1,7 @@
 package com.example.game
 
 import com.example.game.combat.NeutralAbilitySpecs
+import com.example.game.environment.InteractionVerb
 import com.example.game.environment.SizeCategory
 import kotlin.math.hypot
 
@@ -58,7 +59,8 @@ data class ObstacleRect(
     val width: Float,
     val height: Float,
     val kind: ObstacleKind,
-    val visualKey: String? = null
+    val visualKey: String? = null,
+    val phaseCondition: String? = null
 )
 
 data class ZoneExit(
@@ -79,7 +81,10 @@ enum class InteractableType {
     PYRE_HERMIT,
     LORE_TABLET,
     MIRROR_PORTAL,
-    TRAINING_CONTROLLER
+    TRAINING_CONTROLLER,
+    INTERACTION_SIGN,
+    INTERACTION_BELL,
+    INTERACTION_NPC
 }
 
 data class InteractableNode(
@@ -91,7 +96,10 @@ data class InteractableNode(
     val accentColorArgb: Long,
     val dialogueTitle: String = "",
     val dialogueBody: String = "",
-    val loreFlagId: String? = null
+    val loreFlagId: String? = null,
+    val interactionVerb: InteractionVerb? = null,
+    val phaseCondition: String? = null,
+    val visualKey: String? = null
 )
 
 enum class EnemyAiPhase {

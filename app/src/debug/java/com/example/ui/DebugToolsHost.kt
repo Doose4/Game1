@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -43,6 +44,7 @@ import com.example.ui.rendering.CharacterPresentationMode
 import com.example.ui.rendering.HoodAppearance
 import com.example.ui.rendering.VisualAssetCache
 import com.example.ui.rendering.VisualCacheStats
+import java.util.Locale
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.EarthGreen
 import com.example.ui.theme.MutedSteel
@@ -67,13 +69,79 @@ object DebugToolsHost {
     fun DeveloperToolsOverlay(
         textScaleFactor: Float,
         onLaunchTrainingGrounds: () -> Unit,
+        onStartOpeningPreview: () -> Unit,
+        onStartTownPreview: () -> Unit,
         onOpenSaveDiagnostics: () -> Unit,
         onDismiss: () -> Unit
     ) {
         DeveloperToolsDialog(
             textScaleFactor = textScaleFactor,
             onLaunchTrainingGrounds = onLaunchTrainingGrounds,
+            onStartOpeningPreview = onStartOpeningPreview,
+            onStartTownPreview = onStartTownPreview,
             onOpenSaveDiagnostics = onOpenSaveDiagnostics,
+            onDismiss = onDismiss
+        )
+    }
+
+    fun buildWorldPreviewLaunchConfig(context: android.content.Context): WorldPreviewLaunchConfig =
+        WorldPreviewSupport.createLaunchConfig(context)
+
+    @Composable
+    fun WorldPreviewMenuOverlay(
+        frame: GameWorldFrame,
+        viewModel: GameViewModel,
+        userSettings: UserSettings,
+        frameTimingSnapshot: FrameTimingSnapshot,
+        visualCache: VisualAssetCache,
+        visualCacheStats: VisualCacheStats,
+        viewportObstacleStats: ViewportObstacleStats,
+        activePhase: String,
+        characterPresentationMode: CharacterPresentationMode,
+        spriteDisplaySize: Pair<Float, Float>,
+        onSelectPhase: (String) -> Unit,
+        onSelectCharacterPresentationMode: (CharacterPresentationMode) -> Unit,
+        onSelectSpriteDisplaySize: (Pair<Float, Float>) -> Unit,
+        onUpdateCacheStats: (VisualCacheStats) -> Unit,
+        onResetPreview: () -> Unit,
+        onStartOpeningPreview: () -> Unit,
+        onStartTownPreview: () -> Unit,
+        onUpdateSfxVolume: (Float) -> Unit,
+        onUpdateTextScale: (HudTextScale) -> Unit,
+        onUpdateKitingAutoAim: (Boolean) -> Unit,
+        onUpdateVibrationEnabled: (Boolean) -> Unit,
+        onReturnToTitle: () -> Unit,
+        onDismiss: () -> Unit
+    ) {
+        WorldPreviewMenuDialog(
+            frame = frame,
+            userSettings = userSettings,
+            frameTimingSnapshot = frameTimingSnapshot,
+            visualCacheStats = visualCacheStats,
+            viewportObstacleStats = viewportObstacleStats,
+            activePhase = activePhase,
+            characterPresentationMode = characterPresentationMode,
+            spriteDisplaySize = spriteDisplaySize,
+            onSelectPhase = onSelectPhase,
+            onSelectCharacterPresentationMode = onSelectCharacterPresentationMode,
+            onSelectSpriteDisplaySize = onSelectSpriteDisplaySize,
+            onSetFrameTimingEnabled = { enabled ->
+                viewModel.setFrameTimingDiagnosticsEnabled(enabled)
+                onUpdateCacheStats(visualCache.stats())
+            },
+            onResetFrameTiming = {
+                viewModel.resetFrameTimingDiagnostics()
+                visualCache.resetStats()
+                onUpdateCacheStats(visualCache.stats())
+            },
+            onResetPreview = onResetPreview,
+            onStartOpeningPreview = onStartOpeningPreview,
+            onStartTownPreview = onStartTownPreview,
+            onUpdateSfxVolume = onUpdateSfxVolume,
+            onUpdateTextScale = onUpdateTextScale,
+            onUpdateKitingAutoAim = onUpdateKitingAutoAim,
+            onUpdateVibrationEnabled = onUpdateVibrationEnabled,
+            onReturnToTitle = onReturnToTitle,
             onDismiss = onDismiss
         )
     }
@@ -193,6 +261,8 @@ object DebugToolsHost {
 internal fun DeveloperToolsDialog(
     textScaleFactor: Float,
     onLaunchTrainingGrounds: () -> Unit,
+    onStartOpeningPreview: () -> Unit,
+    onStartTownPreview: () -> Unit,
     onOpenSaveDiagnostics: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -215,7 +285,9 @@ internal fun DeveloperToolsDialog(
                 .fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.padding(20.dp),
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 OverlayModalHeader(title = "Developer Tools", scale = textScaleFactor, onDismiss = onDismiss)
@@ -224,6 +296,38 @@ internal fun DeveloperToolsDialog(
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = (12.5f * textScaleFactor).sp),
                     color = MutedSteel
                 )
+                HorizontalDivider(color = SlateBorder)
+                Text(
+                    text = "World Preview (Ephemeral)",
+                    style = MaterialTheme.typography.labelLarge.copy(fontSize = (13.5f * textScaleFactor).sp),
+                    color = BurnishedGold
+                )
+                Button(
+                    onClick = onStartOpeningPreview,
+                    shape = CutCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = EarthGreen,
+                        contentColor = ObsidianVoid
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("dev_start_opening_preview_button")
+                ) {
+                    Text("Start Opening Preview", fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = onStartTownPreview,
+                    shape = CutCornerShape(8.dp),
+                    border = BorderStroke(1.dp, EarthGreen),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("dev_start_town_preview_button")
+                ) {
+                    Text("Start Town Preview", color = ParchmentInk, fontWeight = FontWeight.SemiBold)
+                }
+                HorizontalDivider(color = SlateBorder)
                 Button(
                     onClick = onLaunchTrainingGrounds,
                     shape = CutCornerShape(8.dp),
@@ -261,6 +365,259 @@ internal fun DeveloperToolsDialog(
                         )
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun WorldPreviewMenuDialog(
+    frame: GameWorldFrame,
+    userSettings: UserSettings,
+    frameTimingSnapshot: FrameTimingSnapshot,
+    visualCacheStats: VisualCacheStats,
+    viewportObstacleStats: ViewportObstacleStats,
+    activePhase: String,
+    characterPresentationMode: CharacterPresentationMode,
+    spriteDisplaySize: Pair<Float, Float>,
+    onSelectPhase: (String) -> Unit,
+    onSelectCharacterPresentationMode: (CharacterPresentationMode) -> Unit,
+    onSelectSpriteDisplaySize: (Pair<Float, Float>) -> Unit,
+    onSetFrameTimingEnabled: (Boolean) -> Unit,
+    onResetFrameTiming: () -> Unit,
+    onResetPreview: () -> Unit,
+    onStartOpeningPreview: () -> Unit,
+    onStartTownPreview: () -> Unit,
+    onUpdateSfxVolume: (Float) -> Unit,
+    onUpdateTextScale: (HudTextScale) -> Unit,
+    onUpdateKitingAutoAim: (Boolean) -> Unit,
+    onUpdateVibrationEnabled: (Boolean) -> Unit,
+    onReturnToTitle: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    BackHandler(onBack = onDismiss)
+    val scale = userSettings.textScale.multiplier
+    val activeInteractableCount = frame.zone.interactables.count {
+        com.example.game.environment.PhaseAvailability.isActive(it.phaseCondition, frame.activePhases)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianVoid.copy(alpha = 0.80f))
+            .padding(16.dp)
+            .testTag("world_preview_menu_dialog"),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = CutCornerShape(14.dp),
+            color = ObsidianSurface,
+            border = BorderStroke(1.5.dp, BurnishedGold),
+            modifier = Modifier
+                .widthIn(max = 500.dp)
+                .fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OverlayModalHeader(title = "World Preview (Isolated)", scale = scale, onDismiss = onDismiss)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = onStartOpeningPreview,
+                        shape = CutCornerShape(8.dp),
+                        border = BorderStroke(1.dp, SlateBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("preview_start_opening_button")
+                    ) { Text("Opening", color = ParchmentInk) }
+                    OutlinedButton(
+                        onClick = onStartTownPreview,
+                        shape = CutCornerShape(8.dp),
+                        border = BorderStroke(1.dp, SlateBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("preview_start_town_button")
+                    ) { Text("Town", color = ParchmentInk) }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = onResetPreview,
+                        shape = CutCornerShape(8.dp),
+                        border = BorderStroke(1.dp, EarthGreen),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("preview_reset_button")
+                    ) { Text("Reset Preview", color = ParchmentInk) }
+                    Button(
+                        onClick = onReturnToTitle,
+                        shape = CutCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = BurnishedGold,
+                            contentColor = ObsidianVoid
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("preview_return_to_title_button")
+                    ) { Text("Return to Title", fontWeight = FontWeight.Bold) }
+                }
+
+                HorizontalDivider(color = SlateBorder)
+                Text(
+                    text = "Phase Preview",
+                    style = MaterialTheme.typography.titleSmall.copy(fontSize = (13.5f * scale).sp),
+                    color = BurnishedGold
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf(WorldPreviewSupport.PHASE_INTRO, WorldPreviewSupport.PHASE_POST_SURGE).forEach { phase ->
+                        val selected = activePhase == phase
+                        if (selected) {
+                            Button(
+                                onClick = { onSelectPhase(phase) },
+                                shape = CutCornerShape(8.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = EarthGreen, contentColor = ObsidianVoid),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("preview_phase_${phase.lowercase()}")
+                            ) { Text(phase, fontWeight = FontWeight.Bold) }
+                        } else {
+                            OutlinedButton(
+                                onClick = { onSelectPhase(phase) },
+                                shape = CutCornerShape(8.dp),
+                                border = BorderStroke(1.dp, SlateBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("preview_phase_${phase.lowercase()}")
+                            ) { Text(phase, color = ParchmentInk) }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = SlateBorder)
+                Text(
+                    text = "Jusu Presentation (Debug Only)",
+                    style = MaterialTheme.typography.titleSmall.copy(fontSize = (13.5f * scale).sp),
+                    color = BurnishedGold
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf(
+                        CharacterPresentationMode.GEOMETRIC to "Geometric",
+                        CharacterPresentationMode.SPRITE to "Temp Sprite"
+                    ).forEach { (mode, label) ->
+                        val selected = characterPresentationMode == mode
+                        if (selected) {
+                            Button(
+                                onClick = { onSelectCharacterPresentationMode(mode) },
+                                shape = CutCornerShape(8.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = BurnishedGold, contentColor = ObsidianVoid),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("preview_char_${mode.name.lowercase()}")
+                            ) { Text(label, fontWeight = FontWeight.Bold) }
+                        } else {
+                            OutlinedButton(
+                                onClick = { onSelectCharacterPresentationMode(mode) },
+                                shape = CutCornerShape(8.dp),
+                                border = BorderStroke(1.dp, SlateBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("preview_char_${mode.name.lowercase()}")
+                            ) { Text(label, color = ParchmentInk) }
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf(
+                        WorldPreviewSupport.SPRITE_SIZE_BASELINE to "40 x 60",
+                        WorldPreviewSupport.SPRITE_SIZE_TALL to "48 x 96"
+                    ).forEach { (box, label) ->
+                        val selected = spriteDisplaySize == box
+                        if (selected) {
+                            Button(
+                                onClick = { onSelectSpriteDisplaySize(box) },
+                                shape = CutCornerShape(8.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = EarthGreen, contentColor = ObsidianVoid),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("preview_sprite_${box.first.toInt()}x${box.second.toInt()}")
+                            ) { Text(label, fontWeight = FontWeight.Bold) }
+                        } else {
+                            OutlinedButton(
+                                onClick = { onSelectSpriteDisplaySize(box) },
+                                shape = CutCornerShape(8.dp),
+                                border = BorderStroke(1.dp, SlateBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("preview_sprite_${box.first.toInt()}x${box.second.toInt()}")
+                            ) { Text(label, color = ParchmentInk) }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = SlateBorder)
+                Surface(
+                    shape = CutCornerShape(8.dp),
+                    color = ObsidianVoid.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, SlateBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Preview Diagnostics",
+                            style = MaterialTheme.typography.titleSmall.copy(fontSize = (13f * scale).sp),
+                            color = BurnishedGold
+                        )
+                        val bodyStyle = MaterialTheme.typography.bodySmall.copy(fontSize = (12f * scale).sp)
+                        Text("Room: ${frame.zone.id} (${frame.zone.title})", style = bodyStyle, color = ParchmentInk)
+                        Text(
+                            "Player: (${String.format(Locale.US, "%.1f", frame.playerPos.x)}, ${String.format(Locale.US, "%.1f", frame.playerPos.y)})",
+                            style = bodyStyle,
+                            color = ParchmentInk
+                        )
+                        Text(
+                            "Obstacles: ${viewportObstacleStats.visibleObstacles} visible / ${viewportObstacleStats.totalObstacles} active",
+                            style = bodyStyle,
+                            color = ParchmentInk
+                        )
+                        Text("Active Interactables: $activeInteractableCount", style = bodyStyle, color = ParchmentInk)
+                        Text("Phase: $activePhase", style = bodyStyle, color = ParchmentInk)
+                        Text(
+                            "Sim Hz: ${String.format(Locale.US, "%.1f", frameTimingSnapshot.simUpdatesPerSec)} · Ratio: ${String.format(Locale.US, "%.2f", frameTimingSnapshot.simTimeRatio)}x",
+                            style = bodyStyle,
+                            color = ParchmentInk
+                        )
+                    }
+                }
+
+                DebugFrameTimingCard(
+                    snapshot = frameTimingSnapshot,
+                    visualCacheStats = visualCacheStats,
+                    textScaleFactor = scale,
+                    onSetEnabled = onSetFrameTimingEnabled,
+                    onReset = onResetFrameTiming
+                )
+
+                HorizontalDivider(color = SlateBorder)
+                SettingsControlsContent(
+                    userSettings = userSettings,
+                    textScaleFactor = scale,
+                    onUpdateSfxVolume = onUpdateSfxVolume,
+                    onUpdateTextScale = onUpdateTextScale,
+                    onUpdateKitingAutoAim = onUpdateKitingAutoAim,
+                    onUpdateVibrationEnabled = onUpdateVibrationEnabled
+                )
             }
         }
     }

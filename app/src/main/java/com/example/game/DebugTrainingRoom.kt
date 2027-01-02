@@ -1,6 +1,7 @@
 package com.example.game
 
 import com.example.game.combat.NeutralAbilitySpecs
+import com.example.game.environment.InteractionVerb
 
 /**
  * Isolated developer-only Training Grounds room definition.
@@ -123,15 +124,15 @@ object DebugTrainingRoom {
 
     // Environmental Practice arena fixtures (inside WALKABLE_RECT 80..780 x 80..680).
     const val ENV_PRACTICE_BOULDER_ID: String = "DEBUG_ENV_BOULDER"
-    val ENV_PRACTICE_BOULDER_START: Vec2 = Vec2(430f, 400f)
+    val ENV_PRACTICE_BOULDER_START: Vec2 = Vec2(430f, 370f)
     const val ENV_PRACTICE_BOULDER_RADIUS: Float = 48f
-    val ENV_PRACTICE_WATER_LEFT: RoomRect = RoomRect(286f, 220f, 96f, 100f)
+    val ENV_PRACTICE_WATER_LEFT: RoomRect = RoomRect(80f, 220f, 302f, 100f)
     val ENV_PRACTICE_BRIDGE_RECT: RoomRect = RoomRect(382f, 220f, 96f, 100f)
-    val ENV_PRACTICE_WATER_RIGHT: RoomRect = RoomRect(478f, 220f, 96f, 100f)
+    val ENV_PRACTICE_WATER_RIGHT: RoomRect = RoomRect(478f, 220f, 302f, 100f)
     const val ENV_PRACTICE_PLATE_WEST_ID: String = "DEBUG_ENV_PLATE_W"
-    val ENV_PRACTICE_PLATE_WEST_POS: Vec2 = Vec2(210f, 400f)
+    val ENV_PRACTICE_PLATE_WEST_POS: Vec2 = Vec2(210f, 370f)
     const val ENV_PRACTICE_PLATE_EAST_ID: String = "DEBUG_ENV_PLATE_E"
-    val ENV_PRACTICE_PLATE_EAST_POS: Vec2 = Vec2(650f, 400f)
+    val ENV_PRACTICE_PLATE_EAST_POS: Vec2 = Vec2(650f, 370f)
     const val ENV_PRACTICE_BRANCH_ID: String = "DEBUG_ENV_BRANCH"
     val ENV_PRACTICE_BRANCH_POS: Vec2 = Vec2(430f, 155f)
     const val ENV_PRACTICE_REWARD_ID: String = "DEBUG_ENV_REWARD"
@@ -139,6 +140,52 @@ object DebugTrainingRoom {
     const val ENV_PRACTICE_REWARD_AES: Long = 2L
     val ENV_PRACTICE_TARGET_POS: Vec2 = Vec2(650f, 200f)
     val ENV_PRACTICE_HOSTILE_RAT_POS: Vec2 = Vec2(200f, 190f)
+
+    // Temporary Gate B1.3 synthetic contextual interaction fixtures (ENVIRONMENTAL_PRACTICE only).
+    const val ENV_PRACTICE_SIGN_ID: String = "DEBUG_ENV_SIGN"
+    val ENV_PRACTICE_SIGN_POS: Vec2 = Vec2(540f, 520f)
+    const val ENV_PRACTICE_BELL_ID: String = "DEBUG_ENV_BELL"
+    val ENV_PRACTICE_BELL_POS: Vec2 = Vec2(598f, 520f)
+    const val ENV_PRACTICE_OBSERVER_ID: String = "DEBUG_ENV_OBSERVER"
+    val ENV_PRACTICE_OBSERVER_POS: Vec2 = Vec2(569f, 578f)
+    const val ENV_PRACTICE_INTERACT_RADIUS: Float = 44f
+
+    fun createEnvironmentalPracticeInteractables(): List<InteractableNode> = listOf(
+        createTrainingControllerNode(),
+        InteractableNode(
+            id = ENV_PRACTICE_SIGN_ID,
+            label = InteractionVerb.READ.defaultLabel,
+            type = InteractableType.INTERACTION_SIGN,
+            position = ENV_PRACTICE_SIGN_POS,
+            radius = ENV_PRACTICE_INTERACT_RADIUS,
+            accentColorArgb = GamePalette.BURNISHED_GOLD,
+            dialogueTitle = "Practice Sign",
+            dialogueBody = "Synthetic read interaction fixture.",
+            interactionVerb = InteractionVerb.READ
+        ),
+        InteractableNode(
+            id = ENV_PRACTICE_BELL_ID,
+            label = InteractionVerb.RING.defaultLabel,
+            type = InteractableType.INTERACTION_BELL,
+            position = ENV_PRACTICE_BELL_POS,
+            radius = ENV_PRACTICE_INTERACT_RADIUS,
+            accentColorArgb = GamePalette.BURNISHED_GOLD,
+            dialogueTitle = "Practice Bell",
+            dialogueBody = "Synthetic ring interaction fixture.",
+            interactionVerb = InteractionVerb.RING
+        ),
+        InteractableNode(
+            id = ENV_PRACTICE_OBSERVER_ID,
+            label = InteractionVerb.TALK.defaultLabel,
+            type = InteractableType.INTERACTION_NPC,
+            position = ENV_PRACTICE_OBSERVER_POS,
+            radius = ENV_PRACTICE_INTERACT_RADIUS,
+            accentColorArgb = GamePalette.NEUTRAL_GRAY,
+            dialogueTitle = "Practice Observer",
+            dialogueBody = "Synthetic talk interaction fixture.",
+            interactionVerb = InteractionVerb.TALK
+        )
+    )
 
     fun createEnvironmentalPracticeTarget(entityId: Int): EnemyEntity =
         createTrainingTarget(entityId).copy(
@@ -171,7 +218,7 @@ object DebugTrainingRoom {
                     id = ENV_PRACTICE_BOULDER_ID,
                     initialPos = ENV_PRACTICE_BOULDER_START,
                     collisionRadius = ENV_PRACTICE_BOULDER_RADIUS,
-                    sizeCategory = com.example.game.environment.SizeCategory.LARGE,
+                    sizeCategory = com.example.game.environment.SizeCategory.MEDIUM,
                     visualBounds = com.example.game.environment.VisualBounds(width = 96f, height = 96f)
                 )
             ),
@@ -191,13 +238,15 @@ object DebugTrainingRoom {
                     id = ENV_PRACTICE_PLATE_WEST_ID,
                     position = ENV_PRACTICE_PLATE_WEST_POS,
                     radius = 28f,
-                    visualBounds = com.example.game.environment.VisualBounds(width = 62f, height = 62f)
+                    visualBounds = com.example.game.environment.VisualBounds(width = 62f, height = 62f),
+                    activationMode = com.example.game.environment.PressurePlateMode.CONSTANT_PRESSURE
                 ),
                 com.example.game.environment.PressurePlateDef(
                     id = ENV_PRACTICE_PLATE_EAST_ID,
                     position = ENV_PRACTICE_PLATE_EAST_POS,
                     radius = 28f,
-                    visualBounds = com.example.game.environment.VisualBounds(width = 62f, height = 62f)
+                    visualBounds = com.example.game.environment.VisualBounds(width = 62f, height = 62f),
+                    activationMode = com.example.game.environment.PressurePlateMode.TOGGLE
                 )
             ),
             rewards = listOf(
@@ -214,7 +263,9 @@ object DebugTrainingRoom {
         )
 
     fun createEnvironmentalPracticeDefinition(): ZoneDefinition =
-        createDefinition(environment = createEnvironmentalPracticeEnvironment())
+        createDefinition(environment = createEnvironmentalPracticeEnvironment()).copy(
+            interactables = createEnvironmentalPracticeInteractables()
+        )
 
     fun createDefinition(
         obstacles: List<ObstacleRect> = emptyList(),

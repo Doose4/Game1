@@ -115,16 +115,32 @@ object CollisionSystem {
         radius: Float,
         walkableRects: List<RoomRect>
     ): Boolean {
-        val samples = arrayOf(
-            pos,
-            Vec2(pos.x - radius, pos.y),
-            Vec2(pos.x + radius, pos.y),
-            Vec2(pos.x, pos.y - radius),
-            Vec2(pos.x, pos.y + radius)
-        )
-        return samples.all { pt ->
-            walkableRects.any { rect -> rect.contains(pt, margin = DEFAULT_WALKABLE_MARGIN) }
+        val x = pos.x
+        val y = pos.y
+        return isSampleInsideWalkable(x, y, walkableRects) &&
+            isSampleInsideWalkable(x - radius, y, walkableRects) &&
+            isSampleInsideWalkable(x + radius, y, walkableRects) &&
+            isSampleInsideWalkable(x, y - radius, walkableRects) &&
+            isSampleInsideWalkable(x, y + radius, walkableRects)
+    }
+
+    private fun isSampleInsideWalkable(
+        x: Float,
+        y: Float,
+        walkableRects: List<RoomRect>
+    ): Boolean {
+        val margin = DEFAULT_WALKABLE_MARGIN
+        for (i in walkableRects.indices) {
+            val rect = walkableRects[i]
+            if (x >= rect.x + margin &&
+                x <= rect.x + rect.width - margin &&
+                y >= rect.y + margin &&
+                y <= rect.y + rect.height - margin
+            ) {
+                return true
+            }
         }
+        return false
     }
 
     /**
@@ -146,6 +162,54 @@ object CollisionSystem {
             if (dx * dx + dy * dy < radius * radius) return true
         }
         return false
+    }
+
+    /**
+     * Searches expanding rings around [pos] for the nearest walkable, unobstructed point
+     * for a circle of [radius]. Returns [pos] if it is already unblocked or if no free spot
+     * exists within [maxSearchRadius].
+     */
+    fun findNearestUnblockedPosition(
+        pos: Vec2,
+        radius: Float,
+        walkableRects: List<RoomRect>,
+        obstacles: List<ObstacleRect>,
+        maxSearchRadius: Float = 180f,
+        stepSize: Float = 12f,
+        angleSamples: Int = 16
+    ): Vec2 {
+        if (!isPointBlocked(pos, radius, walkableRects, obstacles)) return pos
+        var ring = stepSize
+        val angleStep = (Math.PI * 2.0) / angleSamples
+        while (ring <= maxSearchRadius) {
+            for (i in 0 until angleSamples) {
+                val a = angleStep * i
+                val candidate = Vec2(
+                    pos.x + (kotlin.math.cos(a) * ring).toFloat(),
+                    pos.y + (kotlin.math.sin(a) * ring).toFloat()
+                )
+                if (!isPointBlocked(candidate, radius, walkableRects, obstacles)) {
+                    return candidate
+                }
+            }
+            ring += stepSize
+        }
+        return pos
+    }
+
+    /**
+     * Returns true when a circle centered at [pos] with [radius] overlaps [rect].
+     */
+    fun circleIntersectsRect(
+        pos: Vec2,
+        radius: Float,
+        rect: RoomRect
+    ): Boolean {
+        val closestX = pos.x.coerceIn(rect.x, rect.x + rect.width)
+        val closestY = pos.y.coerceIn(rect.y, rect.y + rect.height)
+        val dx = pos.x - closestX
+        val dy = pos.y - closestY
+        return dx * dx + dy * dy < radius * radius
     }
 
     /**

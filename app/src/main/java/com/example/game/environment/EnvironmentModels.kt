@@ -60,7 +60,9 @@ data class TerrainRegion(
     val id: String,
     val rect: RoomRect,
     val kind: TerrainKind = TerrainKind.SOLID_GROUND,
-    val permission: TerrainPermission = TerrainPermission.ALL_ALLOWED
+    val permission: TerrainPermission = TerrainPermission.ALL_ALLOWED,
+    val visualKey: String? = null,
+    val phaseCondition: String? = null
 ) {
     companion object {
         fun bridge(id: String, rect: RoomRect): TerrainRegion = TerrainRegion(
@@ -69,6 +71,39 @@ data class TerrainRegion(
             kind = TerrainKind.BRIDGE,
             permission = TerrainPermission.BRIDGE
         )
+    }
+}
+
+/**
+ * Reusable helper for scoping local room object identifiers so two different rooms
+ * can reuse the same local ID (e.g., `PUZ_01` or `REW_01`) without persistence collisions,
+ * while remaining backward-compatible with legacy unscoped IDs.
+ */
+object RoomScopedIds {
+    const val SEPARATOR: Char = ':'
+
+    fun scope(roomId: String, localId: String): String =
+        if (roomId.isBlank() || isScoped(localId)) localId else "$roomId$SEPARATOR$localId"
+
+    fun isScoped(id: String): Boolean = SEPARATOR in id
+
+    fun matches(localId: String, roomId: String, persistedIds: Set<String>): Boolean =
+        localId in persistedIds || (roomId.isNotBlank() && scope(roomId, localId) in persistedIds)
+
+    fun lookupRemainingAes(localId: String, roomId: String, map: Map<String, Long>): Long? =
+        (if (roomId.isNotBlank()) map[scope(roomId, localId)] else null) ?: map[localId]
+}
+
+/**
+ * Simple declarative phase availability evaluator driven by externally supplied world phases.
+ * Avoids hardcoding story progression flags inside `GameEngine`.
+ */
+object PhaseAvailability {
+    const val PHASE_ALL: String = "ALL"
+
+    fun isActive(phaseCondition: String?, activePhases: Set<String>): Boolean {
+        val trimmed = phaseCondition?.trim()
+        return trimmed.isNullOrEmpty() || trimmed == PHASE_ALL || trimmed in activePhases
     }
 }
 
@@ -87,6 +122,33 @@ enum class EnvironmentalFeedbackKind {
 }
 
 /**
+ * Reusable environmental audio event hooks. Transition-driven so callers never spam per-frame SFX.
+ */
+enum class EnvironmentalAudioKind {
+    BOULDER_MOVE_STARTED,
+    BOULDER_MOVE_STOPPED,
+    BOULDER_BLOCKED,
+    BRANCH_DESTROYED,
+    PLATE_ACTIVATED,
+    PLATE_RELEASED,
+    REWARD_COLLECTED,
+    BELL_RUNG,
+    BOULDER_SETTLED
+}
+
+/**
+ * Configurable interaction verb categories for the reusable contextual interaction button.
+ */
+enum class InteractionVerb(val defaultLabel: String) {
+    PICK_UP("Pick Up"),
+    TALK("Talk"),
+    READ("Read"),
+    OPEN("Open"),
+    RING("Ring"),
+    EXAMINE("Examine")
+}
+
+/**
  * Configurable impact damage tier based on actual instantaneous speed at collision (units/sec).
  */
 data class ImpactDamageTier(
@@ -100,6 +162,7 @@ data class ImpactDamageTier(
 data class EnvironmentConfig(
     val pushSpeedFactor: Float = DEFAULT_PUSH_SPEED_FACTOR,
     val pushContactDelaySec: Float = DEFAULT_PUSH_CONTACT_DELAY_SEC,
+    val pushAccelDurationSec: Float = DEFAULT_PUSH_ACCEL_DURATION_SEC,
     val cardinalForgivenessAngleDeg: Float = DEFAULT_CARDINAL_FORGIVENESS_ANGLE_DEG,
     val blockedPushFeedbackCooldownSec: Float = DEFAULT_BLOCKED_PUSH_COOLDOWN_SEC,
     val blockedPushShakeIntensity: Float = DEFAULT_BLOCKED_PUSH_SHAKE,
@@ -150,8 +213,9 @@ data class EnvironmentConfig(
     }
 
     companion object {
-        const val DEFAULT_PUSH_SPEED_FACTOR: Float = 0.50f
+        const val DEFAULT_PUSH_SPEED_FACTOR: Float = 0.35f
         const val DEFAULT_PUSH_CONTACT_DELAY_SEC: Float = 0.15f
+        const val DEFAULT_PUSH_ACCEL_DURATION_SEC: Float = 0.15f
         const val DEFAULT_CARDINAL_FORGIVENESS_ANGLE_DEG: Float = 35f
         const val DEFAULT_BLOCKED_PUSH_COOLDOWN_SEC: Float = 0.35f
         const val DEFAULT_BLOCKED_PUSH_SHAKE: Float = 2.0f
@@ -179,8 +243,13 @@ data class MovableBoulderDef(
     val sizeCategory: SizeCategory = SizeCategory.MEDIUM,
     val visualBounds: VisualBounds = VisualBounds(width = 48f, height = 48f),
     val puzzleId: String? = null,
-    val completedPos: Vec2? = null
-)
+    val completedPos: Vec2? = null,
+    val completedPositions: List<Vec2> = emptyList(),
+    val phaseCondition: String? = null
+) {
+    fun resolvedCompletedPositions(): List<Vec2> =
+        completedPositions.ifEmpty { listOfNotNull(completedPos) }
+}
 
 /**
  * Active launch impulse on a [MovableBoulderState].
@@ -225,6 +294,16 @@ data class LaunchedBoulder(
 }
 
 /**
+ * Active smooth ease-out settlement transition for a completed destination boulder puzzle.
+ */
+data class SettlingBoulder(
+    val startPos: Vec2,
+    val targetPos: Vec2,
+    val durationSec: Float,
+    val elapsedSec: Float = 0f
+)
+
+/**
  * Runtime state for a movable boulder in the active room.
  */
 data class MovableBoulderState(
@@ -235,7 +314,11 @@ data class MovableBoulderState(
     val visualBounds: VisualBounds,
     val puzzleId: String? = null,
     val completedPos: Vec2? = null,
-    val activeLaunch: LaunchedBoulder? = null
+    val activeLaunch: LaunchedBoulder? = null,
+    val phaseCondition: String? = null,
+    val completedPositions: List<Vec2> = emptyList(),
+    val isSettled: Boolean = false,
+    val activeSettle: SettlingBoulder? = null
 )
 
 /**
@@ -249,7 +332,8 @@ data class BreakableObjectDef(
     val sizeCategory: SizeCategory = SizeCategory.SMALL,
     val visualBounds: VisualBounds = VisualBounds(width = 44f, height = 44f),
     val revealedRewardId: String? = null,
-    val puzzleId: String? = null
+    val puzzleId: String? = null,
+    val phaseCondition: String? = null
 ) {
     init {
         require(
@@ -270,11 +354,22 @@ data class BreakableObjectState(
     val visualBounds: VisualBounds,
     val destroyed: Boolean = false,
     val revealedRewardId: String? = null,
-    val puzzleId: String? = null
+    val puzzleId: String? = null,
+    val phaseCondition: String? = null
 )
 
 /**
- * Definition of a pressure plate triggered by continuous occupancy from permitted movers.
+ * Activation semantics for pressure plates.
+ */
+enum class PressurePlateMode {
+    /** Active while at least one eligible occupant remains on the plate. */
+    CONSTANT_PRESSURE,
+    /** Flips active/inactive state on each empty-to-occupied transition only. */
+    TOGGLE
+}
+
+/**
+ * Definition of a pressure plate triggered by permitted movers.
  */
 data class PressurePlateDef(
     val id: String,
@@ -284,7 +379,9 @@ data class PressurePlateDef(
     val puzzleId: String? = null,
     val allowPlayer: Boolean = true,
     val allowEnemy: Boolean = true,
-    val allowBoulder: Boolean = true
+    val allowBoulder: Boolean = true,
+    val phaseCondition: String? = null,
+    val activationMode: PressurePlateMode = PressurePlateMode.CONSTANT_PRESSURE
 )
 
 data class PressurePlateState(
@@ -297,21 +394,33 @@ data class PressurePlateState(
     val allowEnemy: Boolean = true,
     val allowBoulder: Boolean = true,
     val isPressed: Boolean = false,
-    val occupantKeys: Set<String> = emptySet()
+    val occupantKeys: Set<String> = emptySet(),
+    val phaseCondition: String? = null,
+    val activationMode: PressurePlateMode = PressurePlateMode.CONSTANT_PRESSURE
 )
 
 /**
- * Puzzle definition combining simultaneous plate occupancy and permanent completion.
- * No mandatory timers.
+ * Puzzle definition combining simultaneous plate occupancy, optional boulder destination targets,
+ * optional prerequisite puzzles, and permanent completion. No mandatory timers.
  */
 data class PuzzleDef(
     val id: String,
-    val requiredPlateIds: Set<String>,
+    val requiredPlateIds: Set<String> = emptySet(),
     val continuousOccupancy: Boolean = true,
     val permanent: Boolean = true,
     val completedBoulderPositions: Map<String, Vec2> = emptyMap(),
-    val revealedRewardId: String? = null
-)
+    val revealedRewardId: String? = null,
+    val prerequisitePuzzleIds: Set<String> = emptySet(),
+    val phaseCondition: String? = null,
+    val requiredBoulderPositions: Map<String, Vec2> = emptyMap(),
+    val boulderDestinationTolerance: Float = DEFAULT_BOULDER_DESTINATION_TOLERANCE,
+    val boulderSettleDurationSec: Float = DEFAULT_BOULDER_SETTLE_DURATION_SEC
+) {
+    companion object {
+        const val DEFAULT_BOULDER_DESTINATION_TOLERANCE: Float = 16f
+        const val DEFAULT_BOULDER_SETTLE_DURATION_SEC: Float = 0f
+    }
+}
 
 /**
  * Persistent reward lifecycle supporting hidden, revealed, partially collected, and collected.
@@ -331,7 +440,8 @@ data class RewardDef(
     val aesAmount: Long = 0L,
     val startsHidden: Boolean = false,
     val revealedByBreakableId: String? = null,
-    val revealedByPuzzleId: String? = null
+    val revealedByPuzzleId: String? = null,
+    val phaseCondition: String? = null
 ) {
     init {
         require(aesAmount >= 0L) { "RewardDef aesAmount must be non-negative (was $aesAmount)." }
@@ -347,7 +457,38 @@ data class RewardRuntimeState(
     val totalAes: Long,
     val remainingAes: Long,
     val revealedByBreakableId: String? = null,
-    val revealedByPuzzleId: String? = null
+    val revealedByPuzzleId: String? = null,
+    val phaseCondition: String? = null
+)
+
+/**
+ * Minimal reusable definition for untargetable, damage-immune fleeing wildlife (e.g. armadillo)
+ * that follows predetermined waypoints when approached and can immediately reveal a reward.
+ */
+data class WildlifeCritterDef(
+    val id: String,
+    val kind: String = "ARMADILLO",
+    val initialPos: Vec2,
+    val triggerRadius: Float = 100f,
+    val fleeSpeed: Float = 165f,
+    val escapeWaypoints: List<Vec2> = emptyList(),
+    val revealedRewardId: String? = null,
+    val phaseCondition: String? = null
+)
+
+data class WildlifeCritterState(
+    val id: String,
+    val kind: String,
+    val position: Vec2,
+    val facing: Vec2 = Vec2(1f, 0f),
+    val triggerRadius: Float,
+    val fleeSpeed: Float,
+    val escapeWaypoints: List<Vec2>,
+    val currentWaypointIndex: Int = 0,
+    val isTriggered: Boolean = false,
+    val isGone: Boolean = false,
+    val revealedRewardId: String? = null,
+    val phaseCondition: String? = null
 )
 
 /**
@@ -359,7 +500,8 @@ data class RoomEnvironmentDef(
     val breakables: List<BreakableObjectDef> = emptyList(),
     val plates: List<PressurePlateDef> = emptyList(),
     val puzzles: List<PuzzleDef> = emptyList(),
-    val rewards: List<RewardDef> = emptyList()
+    val rewards: List<RewardDef> = emptyList(),
+    val wildlife: List<WildlifeCritterDef> = emptyList()
 ) {
     val isEmpty: Boolean
         get() = terrainRegions.isEmpty() &&
@@ -367,7 +509,8 @@ data class RoomEnvironmentDef(
             breakables.isEmpty() &&
             plates.isEmpty() &&
             puzzles.isEmpty() &&
-            rewards.isEmpty()
+            rewards.isEmpty() &&
+            wildlife.isEmpty()
 
     companion object {
         val EMPTY: RoomEnvironmentDef = RoomEnvironmentDef()
@@ -403,5 +546,25 @@ data class RewardPickupResult(
     val rewardId: String,
     val collectedAes: Long,
     val remainingAes: Long,
-    val lifecycle: RewardLifecycleState
+    val lifecycle: RewardLifecycleState,
+    val previousRemainingAes: Long = remainingAes + collectedAes
+)
+
+/**
+ * Reusable contextual interaction target exposed to the HUD without leaking reward identity or amounts.
+ */
+enum class ContextualInteractKind {
+    INTERACTABLE,
+    REWARD_PICKUP
+}
+
+data class ContextualInteractTarget(
+    val kind: ContextualInteractKind,
+    val id: String,
+    val label: String,
+    val accentColorArgb: Long,
+    val verb: InteractionVerb = when (kind) {
+        ContextualInteractKind.REWARD_PICKUP -> InteractionVerb.PICK_UP
+        ContextualInteractKind.INTERACTABLE -> InteractionVerb.EXAMINE
+    }
 )

@@ -387,6 +387,8 @@ class GateB01TransitionTest {
                 DeveloperToolsDialog(
                     textScaleFactor = 1f,
                     onLaunchTrainingGrounds = { launchTrainingClicked += 1 },
+                    onStartOpeningPreview = {},
+                    onStartTownPreview = {},
                     onOpenSaveDiagnostics = { openDiagnosticsClicked += 1 },
                     onDismiss = {}
                 )

@@ -17,9 +17,14 @@ data class EnemySpawn(
     val position: Vec2,
     val placementId: String? = null
 ) {
-    fun resolvedPlacementId(zoneId: String, index: Int): String =
-        placementId?.trim()?.takeIf { it.isNotEmpty() }
-            ?: "PL_${zoneId.replace('.', '_')}_$index"
+    fun resolvedPlacementId(zoneId: String, index: Int): String {
+        val explicit = placementId?.trim()?.takeIf { it.isNotEmpty() }
+        return if (explicit != null) {
+            com.example.game.environment.RoomScopedIds.scope(zoneId, explicit)
+        } else {
+            "PL_${zoneId.replace('.', '_')}_$index"
+        }
+    }
 }
 
 data class ZoneDefinition(
@@ -53,7 +58,9 @@ data class ZoneDefinition(
     val isHometown: Boolean = false,
     val allowLiveCombat: Boolean = true,
     val isOpeningDefeatExempt: Boolean = false,
-    val environment: RoomEnvironmentDef = RoomEnvironmentDef.EMPTY
+    val environment: RoomEnvironmentDef = RoomEnvironmentDef.EMPTY,
+    val retryCheckpointRoomId: String? = null,
+    val retryCheckpointEntranceId: String? = null
 )
 
 enum class ZoneCatalogSource {

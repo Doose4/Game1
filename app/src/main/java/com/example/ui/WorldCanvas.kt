@@ -13,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -196,6 +197,11 @@ internal fun resolveZoneFloorFillColorArgb(
     zoneBaseColorArgb
 }
 
+class ViewportObstacleStats {
+    @Volatile var totalObstacles: Int = 0
+    @Volatile var visibleObstacles: Int = 0
+}
+
 @Composable
 fun WorldCanvas(
     frame: GameWorldFrame,
@@ -205,6 +211,9 @@ fun WorldCanvas(
     hoodAppearance: HoodAppearance = HoodAppearance.HOOD_DOWN,
     visualCache: VisualAssetCache? = null,
     resolveZoneById: ((String) -> ZoneDefinition?)? = null,
+    allowCharacterSpriteOutsideTraining: Boolean = false,
+    characterSpriteDisplaySize: Pair<Float, Float>? = null,
+    viewportObstacleStats: ViewportObstacleStats? = null,
     modifier: Modifier = Modifier
 ) {
     val textMeasurer = rememberTextMeasurer()
@@ -245,11 +254,12 @@ fun WorldCanvas(
             )
         }
     }
-    val characterLayerSet = remember(frame.zone.id, characterPresentationMode) {
+    val characterLayerSet = remember(frame.zone.id, characterPresentationMode, allowCharacterSpriteOutsideTraining) {
         CharacterAssetRegistry.resolveDebugCharacterLayers(
             zoneId = frame.zone.id,
             presentationMode = characterPresentationMode,
-            isDebugBuild = BuildConfig.DEBUG
+            isDebugBuild = BuildConfig.DEBUG,
+            allowOutsideTraining = allowCharacterSpriteOutsideTraining
         )
     }
     val requiredSpecs = remember(floorSpec, resolvedObstacleSpecs, characterLayerSet) {
@@ -524,6 +534,7 @@ fun WorldCanvas(
 
             // 4. Interactable floor rings
             for (node in frame.zone.interactables) {
+                if (!com.example.game.environment.PhaseAvailability.isActive(node.phaseCondition, frame.activePhases)) continue
                 if (!isInteractableFloorVisible(node, viewport)) continue
                 val center = Offset(node.position.x, node.position.y)
                 val ringColor = node.accentColorArgb.toComposeColor()
@@ -566,9 +577,15 @@ fun WorldCanvas(
             depthSprites.clear()
             val obstacleAccentColor = frame.zone.groundAccentColorArgb.toComposeColor()
 
-            // Obstacles sorted by their front base edge (culled before creating DepthSprite entries)
+            // Obstacles sorted by their front base edge (phase-filtered & culled before creating DepthSprite entries)
+            var activeObstacleCount = 0
+            var visibleObstacleCount = 0
             for (obsIndex in frame.zone.obstacles.indices) {
                 val obs = frame.zone.obstacles[obsIndex]
+                if (!com.example.game.environment.PhaseAvailability.isActive(obs.phaseCondition, frame.activePhases)) {
+                    continue
+                }
+                activeObstacleCount++
                 val obsSpec = resolvedObstacleSpecs.getOrNull(obsIndex)
                 val cachedAsset = obsSpec?.let { activeVisualCache.getIfCached(it.key) }
                 val spriteBitmap = cachedAsset?.imageBitmap
@@ -588,19 +605,26 @@ fun WorldCanvas(
                     null
                 }
                 if (!isObstacleVisible(obs, viewport, OBLIQUE_Y_SCALE, placement, obsSpec)) continue
+                visibleObstacleCount++
 
                 val bottomY = (obs.y + obs.height) * OBLIQUE_Y_SCALE
+                val elapsedNow = frame.simulationElapsedSec
                 depthSprites += DepthSprite(bottomY) {
                     if (cachedAsset != null && placement != null && spriteBitmap != null) {
                         drawSpriteObstacleOblique(obs, cachedAsset, spriteBitmap, placement)
+                    } else if (obs.visualKey?.startsWith("geo_") == true) {
+                        drawGeometricPropOblique(obs, elapsedNow)
                     } else {
                         drawObstacleOblique(obs, obstacleAccentColor, scratchEntityPath, scratchDiamondPath)
                     }
                 }
             }
+            viewportObstacleStats?.totalObstacles = activeObstacleCount
+            viewportObstacleStats?.visibleObstacles = visibleObstacleCount
 
             // Upright Interactables
             for (node in frame.zone.interactables) {
+                if (!com.example.game.environment.PhaseAvailability.isActive(node.phaseCondition, frame.activePhases)) continue
                 if (!isInteractableObliqueVisible(node, viewport, OBLIQUE_Y_SCALE)) continue
                 val groundAnchor = Offset(node.position.x, node.position.y * OBLIQUE_Y_SCALE)
                 depthSprites += DepthSprite(groundAnchor.y) {
@@ -646,6 +670,15 @@ fun WorldCanvas(
                     }
                 }
             }
+            for (critter in frame.wildlife) {
+                if (!EnvironmentRenderer.isWildlifeVisible(critter, viewport, OBLIQUE_Y_SCALE)) continue
+                val anchor = Offset(critter.position.x, critter.position.y * OBLIQUE_Y_SCALE)
+                depthSprites += DepthSprite(anchor.y) {
+                    with(EnvironmentRenderer) {
+                        drawWildlifeOblique(critter, anchor, frame.simulationElapsedSec)
+                    }
+                }
+            }
 
             // Upright Enemies
             for (enemy in frame.enemies) {
@@ -667,7 +700,8 @@ fun WorldCanvas(
                     characterLayerSet = characterLayerSet,
                     hoodAppearance = hoodAppearance,
                     visualCache = activeVisualCache,
-                    lastPlayerCardinal = lastPlayerCardinal
+                    lastPlayerCardinal = lastPlayerCardinal,
+                    spriteDisplaySize = characterSpriteDisplaySize
                 )
             }
 
@@ -702,6 +736,7 @@ fun WorldCanvas(
             }
 
             for (node in frame.zone.interactables) {
+                if (!com.example.game.environment.PhaseAvailability.isActive(node.phaseCondition, frame.activePhases)) continue
                 val showLabel = frame.playerPos.distanceTo(node.position) <= node.radius + 68f ||
                     frame.tappedEntityId == node.id
                 if (showLabel) {
@@ -937,6 +972,24 @@ private fun DrawScope.drawInteractableOblique(
                 scratchPath = diamondPath
             )
         }
+
+        InteractableType.INTERACTION_SIGN -> {
+            with(EnvironmentRenderer) {
+                drawSyntheticSignOblique(anchor, node.accentColorArgb.toComposeColor())
+            }
+        }
+
+        InteractableType.INTERACTION_BELL -> {
+            with(EnvironmentRenderer) {
+                drawSyntheticBellOblique(anchor, node.accentColorArgb.toComposeColor(), entityPath)
+            }
+        }
+
+        InteractableType.INTERACTION_NPC -> {
+            with(EnvironmentRenderer) {
+                drawSyntheticObserverOblique(anchor, node.accentColorArgb.toComposeColor(), entityPath)
+            }
+        }
     }
 }
 
@@ -1062,7 +1115,8 @@ private fun DrawScope.drawPlayerOblique(
     characterLayerSet: CharacterLayerSet? = null,
     hoodAppearance: HoodAppearance = HoodAppearance.HOOD_DOWN,
     visualCache: VisualAssetCache? = null,
-    lastPlayerCardinal: Array<FacingCardinal>? = null
+    lastPlayerCardinal: Array<FacingCardinal>? = null,
+    spriteDisplaySize: Pair<Float, Float>? = null
 ) {
     val accent = frame.selectedElement.composeColor
 
@@ -1117,7 +1171,9 @@ private fun DrawScope.drawPlayerOblique(
                 animState = animState,
                 elapsedSec = frame.simulationElapsedSec,
                 actualSheetWidthPx = bodyBitmap.width,
-                actualSheetHeightPx = bodyBitmap.height
+                actualSheetHeightPx = bodyBitmap.height,
+                overrideDisplayWidth = spriteDisplaySize?.first,
+                overrideDisplayHeight = spriteDisplaySize?.second
             )
             if (bodyFrame != null) {
                 drawCharacterSpriteLayer(bodyBitmap, bodySpec, bodyFrame, anchor)
@@ -1129,7 +1185,9 @@ private fun DrawScope.drawPlayerOblique(
                         animState = animState,
                         elapsedSec = frame.simulationElapsedSec,
                         actualSheetWidthPx = cloakBitmap.width,
-                        actualSheetHeightPx = cloakBitmap.height
+                        actualSheetHeightPx = cloakBitmap.height,
+                        overrideDisplayWidth = spriteDisplaySize?.first,
+                        overrideDisplayHeight = spriteDisplaySize?.second
                     )
                     if (cloakFrame != null) {
                         drawCharacterSpriteLayer(cloakBitmap, cloakSpec, cloakFrame, anchor)
@@ -1449,6 +1507,125 @@ private fun DrawScope.drawObstacleOblique(
             strokeWidth = 2f,
             scratchPath = diamondPath
         )
+    }
+}
+
+private fun DrawScope.drawGeometricPropOblique(
+    obs: ObstacleRect,
+    elapsedSec: Float
+) {
+    val baseTop = obs.y * OBLIQUE_Y_SCALE
+    val baseH = obs.height * OBLIQUE_Y_SCALE
+    val baseBottom = baseTop + baseH
+    val key = obs.visualKey ?: return
+
+    // Ground footprint shadow
+    drawRect(
+        color = Color.Black.copy(alpha = 0.36f),
+        topLeft = Offset(obs.x + 6f, baseTop + 5f),
+        size = Size(obs.width, baseH + 3f)
+    )
+
+    when {
+        key.startsWith("geo_building") -> {
+            val extrudeH = when (key) {
+                "geo_building_tall" -> 70f
+                "geo_building_hall" -> 56f
+                "geo_building_hut" -> 34f
+                else -> 46f
+            }
+            val roofColor = when (key) {
+                "geo_building_tall" -> Color(0xFF5B3B3A)
+                "geo_building_hall" -> Color(0xFF3A4E64)
+                "geo_building_hut" -> Color(0xFF6B5439)
+                else -> Color(0xFF4F4640)
+            }
+            val wallColor = Color(0xFF33302E)
+            val wallEdge = Color(0xFF9C8D79)
+            drawRect(color = wallColor, topLeft = Offset(obs.x, baseBottom - extrudeH), size = Size(obs.width, extrudeH))
+            drawRect(color = wallEdge, topLeft = Offset(obs.x, baseBottom - extrudeH), size = Size(obs.width, extrudeH), style = Stroke(2f))
+            val doorW = (obs.width * 0.22f).coerceIn(14f, 28f)
+            val doorH = (extrudeH * 0.56f).coerceAtMost(32f)
+            drawRect(color = Color(0xFF191512), topLeft = Offset(obs.x + (obs.width - doorW) * 0.5f, baseBottom - doorH), size = Size(doorW, doorH))
+            // Warm small windows on wider buildings
+            if (obs.width >= 96f) {
+                drawRect(color = Color(0xFFE7C572).copy(alpha = 0.65f), topLeft = Offset(obs.x + 14f, baseBottom - extrudeH + 12f), size = Size(12f, 12f))
+                drawRect(color = Color(0xFFE7C572).copy(alpha = 0.65f), topLeft = Offset(obs.x + obs.width - 26f, baseBottom - extrudeH + 12f), size = Size(12f, 12f))
+            }
+            val overhang = 8f
+            val roofTop = baseTop - extrudeH
+            drawRect(color = roofColor, topLeft = Offset(obs.x - overhang, roofTop), size = Size(obs.width + overhang * 2f, baseH))
+            drawRect(color = wallEdge.copy(alpha = 0.85f), topLeft = Offset(obs.x - overhang, roofTop), size = Size(obs.width + overhang * 2f, baseH), style = Stroke(2.2f))
+            drawLine(color = Color.White.copy(alpha = 0.22f), start = Offset(obs.x - overhang + 6f, roofTop + baseH * 0.45f), end = Offset(obs.x + obs.width + overhang - 6f, roofTop + baseH * 0.45f), strokeWidth = 2.5f)
+        }
+        key == "geo_tree" -> {
+            // Trunk anchored strictly to the physical footprint; canopy overhangs cleanly above.
+            val cx = obs.x + obs.width * 0.5f
+            val trunkW = obs.width.coerceAtLeast(10f)
+            drawRect(color = Color(0xFF4F3824), topLeft = Offset(cx - trunkW * 0.45f, baseBottom - 36f), size = Size(trunkW * 0.9f, 36f))
+            drawCircle(color = Color(0xFF214A31), radius = 30f, center = Offset(cx, baseBottom - 46f))
+            drawCircle(color = Color(0xFF316A44), radius = 23f, center = Offset(cx - 8f, baseBottom - 54f))
+            drawCircle(color = Color(0xFF3B7D50), radius = 19f, center = Offset(cx + 10f, baseBottom - 50f))
+        }
+        key == "geo_fence" || key == "geo_fence_removable" -> {
+            val railColor = if (key == "geo_fence_removable") Color(0xFFD6A44D) else Color(0xFF7E6142)
+            val postColor = if (key == "geo_fence_removable") Color(0xFF8C6226) else Color(0xFF4E3924)
+            val fenceH = 22f
+            val horizontal = obs.width >= obs.height
+            if (horizontal) {
+                drawLine(color = railColor, start = Offset(obs.x, baseBottom - fenceH * 0.75f), end = Offset(obs.x + obs.width, baseBottom - fenceH * 0.75f), strokeWidth = 4f)
+                drawLine(color = railColor, start = Offset(obs.x, baseBottom - fenceH * 0.35f), end = Offset(obs.x + obs.width, baseBottom - fenceH * 0.35f), strokeWidth = 3.5f)
+                var px = obs.x + 4f
+                while (px <= obs.x + obs.width - 2f) {
+                    drawRect(color = postColor, topLeft = Offset(px - 3f, baseBottom - fenceH), size = Size(6f, fenceH))
+                    px += 28f
+                }
+            } else {
+                drawRect(color = railColor.copy(alpha = 0.78f), topLeft = Offset(obs.x, baseBottom - fenceH), size = Size(obs.width, fenceH))
+                drawRect(color = postColor, topLeft = Offset(obs.x, baseBottom - fenceH), size = Size(obs.width, fenceH), style = Stroke(2f))
+            }
+        }
+        key == "geo_wagon" -> {
+            drawRect(color = Color(0xFF6B4B2A), topLeft = Offset(obs.x, baseBottom - 22f), size = Size(obs.width, 16f))
+            drawRoundRect(color = Color(0xFFCBBBA0), topLeft = Offset(obs.x + 4f, baseBottom - 44f), size = Size((obs.width - 8f).coerceAtLeast(16f), 26f), cornerRadius = CornerRadius(12f, 12f))
+            drawRoundRect(color = Color(0xFF7D6B52), topLeft = Offset(obs.x + 4f, baseBottom - 44f), size = Size((obs.width - 8f).coerceAtLeast(16f), 26f), cornerRadius = CornerRadius(12f, 12f), style = Stroke(2f))
+            drawCircle(color = Color(0xFF2B2016), radius = 9f, center = Offset(obs.x + 14f, baseBottom - 3f))
+            drawCircle(color = Color(0xFF2B2016), radius = 9f, center = Offset(obs.x + obs.width - 14f, baseBottom - 3f))
+        }
+        key == "geo_boxes" -> {
+            val h = 24f
+            drawRect(color = Color(0xFF8C6944), topLeft = Offset(obs.x, baseBottom - h), size = Size(obs.width, h))
+            drawRect(color = Color(0xFF47331E), topLeft = Offset(obs.x, baseBottom - h), size = Size(obs.width, h), style = Stroke(2f))
+            drawLine(color = Color(0xFF47331E), start = Offset(obs.x, baseBottom - h), end = Offset(obs.x + obs.width, baseBottom), strokeWidth = 1.6f)
+            drawRect(color = Color(0xFFA37E52), topLeft = Offset(obs.x + 2f, baseTop - h), size = Size((obs.width - 4f).coerceAtLeast(8f), baseH))
+            drawRect(color = Color(0xFF47331E), topLeft = Offset(obs.x + 2f, baseTop - h), size = Size((obs.width - 4f).coerceAtLeast(8f), baseH), style = Stroke(1.8f))
+        }
+        key == "geo_fountain" -> {
+            val cx = obs.x + obs.width * 0.5f
+            val cy = baseTop + baseH * 0.5f
+            val rx = obs.width * 0.5f
+            val ry = baseH * 0.5f
+            drawOval(color = Color(0xFF6B707B), topLeft = Offset(obs.x, baseTop - 8f), size = Size(obs.width, baseH + 8f))
+            drawOval(color = Color(0xFF2B6F99), topLeft = Offset(obs.x + 8f, baseTop - 2f), size = Size((obs.width - 16f).coerceAtLeast(10f), (baseH - 4f).coerceAtLeast(10f)))
+            val ripple = 0.35f + 0.25f * sin(elapsedSec * 3.2f)
+            drawOval(
+                color = Color(0xFF9DE2FF).copy(alpha = ripple),
+                topLeft = Offset(cx - rx * 0.45f, cy - ry * 0.35f - 4f),
+                size = Size(rx * 0.9f, ry * 0.7f),
+                style = Stroke(2f)
+            )
+            drawRect(color = Color(0xFF8B909C), topLeft = Offset(cx - 8f, cy - 28f), size = Size(16f, 24f))
+            drawCircle(color = Color(0xFFAEE8FF), radius = 6f + 1.5f * sin(elapsedSec * 5f), center = Offset(cx, cy - 30f))
+        }
+        key == "geo_side_door" -> {
+            drawRect(color = Color(0xFF2E313B), topLeft = Offset(obs.x, baseBottom - 36f), size = Size(obs.width, 36f))
+            drawRoundRect(color = Color(0xFF14161D), topLeft = Offset(obs.x + obs.width * 0.2f, baseBottom - 26f), size = Size(obs.width * 0.6f, 26f), cornerRadius = CornerRadius(10f, 10f))
+            drawRect(color = Color(0xFF7B808E), topLeft = Offset(obs.x, baseBottom - 36f), size = Size(obs.width, 36f), style = Stroke(2f))
+        }
+        else -> {
+            drawRect(color = Color(0xFF3E4452), topLeft = Offset(obs.x, baseBottom - 24f), size = Size(obs.width, 24f))
+            drawRect(color = Color(0xFF7D8596), topLeft = Offset(obs.x, baseTop - 24f), size = Size(obs.width, baseH), style = Stroke(2f))
+        }
     }
 }
 
